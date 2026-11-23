@@ -65,6 +65,44 @@ namespace InduLink.Tests
             handler.Dispose();
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        public async Task RawServerErrorReturnsFinalResponseWithoutExtraRetry(int retries)
+        {
+            // 联调可查看 5xx 原文，显式重试次数用完后不能再次提交报工。
+            var handler = new QueueHandler(
+                Response(HttpStatusCode.BadGateway, "first-response"),
+                Response(HttpStatusCode.ServiceUnavailable, "last-response"));
+            var options = CreateOptions();
+            options.MaxRetries = retries;
+            options.ReturnServerErrorResponse = true;
+            using var client = new MesHttpClient(options, handler, true);
+
+            var result = await client.SendJsonAsync("AddEquipInfo", "{}", CancellationToken.None);
+
+            Assert.That(handler.RequestCount, Is.EqualTo(retries + 1));
+            Assert.That(result.StatusCode, Is.EqualTo(retries == 0 ? 502 : 503));
+            Assert.That(result.Body, Is.EqualTo(retries == 0 ? "first-response" : "last-response"));
+            Assert.That(client.IsConnected, Is.False);
+        }
+
+        [TestCase("{\"msg\":\"已通过\",\"data\":null,\"code\":0}", "code", "0", "已通过")]
+        [TestCase("{\"message\":\"拒绝\",\"resultCode\":\"13\",\"data\":0}", "resultCode", "13", "拒绝")]
+        [TestCase("{\"data\":0,\"message\":\"缺少业务码\"}", "code", null, "缺少业务码")]
+        [TestCase("{\"code\":null}", "code", null, null)]
+        [TestCase("{\"code\":0,\"Code\":1}", "code", null, null)]
+        [TestCase("<html>service unavailable</html>", "code", null, null)]
+        [TestCase("\uFEFF{\"code\":\"0\"}", "code", "0", null)]
+        public async Task BusinessResultReadsNamedFieldIndependentlyOfOrder(string body, string field, string code, string message)
+        {
+            var handler = new QueueHandler(Response(HttpStatusCode.OK, body));
+            using var client = new MesHttpClient(CreateOptions(), handler, true);
+            var response = await client.SendJsonAsync("AddEquipInfo/check", "{}", CancellationToken.None);
+
+            Assert.That(response.ReadBusinessResult(field), Is.EqualTo((code, message)));
+            Assert.That(response.Body, Is.EqualTo(body));
+        }
+
         [Test]
         public async Task ClientErrorReturnsOriginalResponseWithoutRetry()
         {

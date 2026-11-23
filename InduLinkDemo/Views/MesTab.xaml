@@ -19,18 +19,31 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <TextBox x:Name="MesConfigJsonTextBox" MinHeight="210" AcceptsReturn="True"
                              AcceptsTab="True" TextWrapping="NoWrap" FontFamily="Consolas"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                              TextChanged="ConfigJsonTextBox_TextChanged"/>
-                    <UniformGrid Grid.Row="1" Columns="3" Margin="0,10,0,0">
+                    <DockPanel Grid.Row="1" Margin="0,10,0,0">
+                        <Button DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,4"
+                                Click="LoadStationTemplateButton_Click" Content="载入模板"/>
+                        <ComboBox x:Name="MesStationTemplateBox" SelectedIndex="0" ToolTip="选择联调报文模板">
+                            <ComboBoxItem Tag="NoiseCheck" Content="静音扫码校验"/>
+                            <ComboBoxItem Tag="NoiseReport" Content="静音结果上报"/>
+                            <ComboBoxItem Tag="LeakCheck" Content="气密扫码校验"/>
+                            <ComboBoxItem Tag="LeakReport" Content="气密结果上报"/>
+                            <ComboBoxItem Tag="MarkCheck" Content="打标扫码校验"/>
+                            <ComboBoxItem Tag="MarkReport" Content="打标结果上报"/>
+                        </ComboBox>
+                    </DockPanel>
+                    <UniformGrid Grid.Row="2" Columns="3" Margin="0,10,0,0">
                         <Button Margin="0,0,4,0" Padding="8" Click="FormatConfigButton_Click" Content="校验 / 格式化"/>
                         <Button Margin="4,0" Style="{StaticResource PrimaryButtonStyle}"
                                 Click="ApplyConfigButton_Click" Content="应用配置"/>
                         <Button Margin="4,0,0,0" Padding="8" Click="ResetConfigButton_Click" Content="恢复默认"/>
                     </UniformGrid>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0">
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,10,0,0">
                         <TextBlock Text="状态：" FontWeight="SemiBold"/>
                         <TextBlock x:Name="MesStatusTextBlock" Foreground="IndianRed" Text="配置未应用"/>
                     </StackPanel>
@@ -54,12 +67,12 @@
                 </Grid>
             </GroupBox>
 
-            <GroupBox Header="MES HTTP 原始响应" Grid.Row="1" Grid.ColumnSpan="2">
+            <GroupBox Header="MES HTTP 响应" Grid.Row="1" Grid.ColumnSpan="2">
                 <Grid Margin="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Margin="0,4" Text="请求端点" FontWeight="SemiBold"/>
                     <TextBlock x:Name="MesResponseEndpointTextBlock" Grid.Row="0" Grid.Column="1" Margin="0,4" Text="（未发送）"/>
@@ -69,8 +82,11 @@
                     <TextBlock x:Name="MesContentTypeTextBlock" Grid.Row="2" Grid.Column="1" Margin="0,4" Text="（未响应）"/>
                     <TextBlock Grid.Row="3" Margin="0,4" Text="ReasonPhrase" FontWeight="SemiBold"/>
                     <TextBlock x:Name="MesReasonPhraseTextBlock" Grid.Row="3" Grid.Column="1" Margin="0,4" Text="（未响应）"/>
-                    <TextBlock Grid.Row="4" Margin="0,7,0,0" Text="响应正文" FontWeight="SemiBold" VerticalAlignment="Top"/>
-                    <TextBox x:Name="MesResponseBodyTextBox" Grid.Row="4" Grid.Column="1" Margin="0,7,0,0"
+                    <TextBlock Grid.Row="4" Margin="0,4" Text="MES 业务结果" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="MesBusinessResultTextBlock" Grid.Row="4" Grid.Column="1" Margin="0,4"
+                               Text="（未响应）" TextWrapping="Wrap"/>
+                    <TextBlock Grid.Row="5" Margin="0,7,0,0" Text="响应正文" FontWeight="SemiBold" VerticalAlignment="Top"/>
+                    <TextBox x:Name="MesResponseBodyTextBox" Grid.Row="5" Grid.Column="1" Margin="0,7,0,0"
                              MinHeight="130" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                              FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
                 </Grid>

@@ -105,7 +105,9 @@ namespace InduLink.Mes
                                 return CreateResponse(endpoint, response, responseBody);
                             }
 
-                            if ((int)response.StatusCode < 500)
+                            // 联调界面可读取最后一次 5xx 的原始正文，同时保留显式配置的重试次数。
+                            if ((int)response.StatusCode < 500 ||
+                                (_options.ReturnServerErrorResponse && retries >= _options.MaxRetries))
                             {
                                 _lastRequestSuccess = false;
                                 return CreateResponse(endpoint, response, responseBody);

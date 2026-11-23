@@ -20,6 +20,9 @@ namespace InduLink.Mes
         /// <summary>首次重试等待时间，后续按倍数退避，单位为毫秒。默认 500。</summary>
         public int RetryDelayMilliseconds { get; set; } = 500;
 
+        /// <summary>重试用尽后保留 5xx 的状态码和正文。默认沿用抛出 HttpRequestException 的行为。</summary>
+        public bool ReturnServerErrorResponse { get; set; }
+
         /// <summary>允许读取的最大 JSON 响应体字节数。默认 1 MiB。</summary>
         public int MaxResponseContentBytes { get; set; } = 1024 * 1024;
     }

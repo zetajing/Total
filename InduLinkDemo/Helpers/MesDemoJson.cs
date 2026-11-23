@@ -14,7 +14,7 @@ namespace InduLinkDemo.Helpers
     {
         private const string DefaultBaseUrl = "http://127.0.0.1:8080/api";
 
-        public static MesHttpClientOptions ParseConfiguration(string json)
+        public static MesDemoClientConfiguration ParseConfiguration(string json)
         {
             ValidateObject(json, "MES HTTP 配置");
             MesHttpDemoConfiguration config;
@@ -38,21 +38,25 @@ namespace InduLinkDemo.Helpers
                 !config.RetryDelayMilliseconds.HasValue || !config.MaxResponseContentBytes.HasValue)
                 throw new InvalidOperationException("配置必须包含 timeoutMilliseconds、maxRetries、retryDelayMilliseconds 和 maxResponseContentBytes。");
 
-            return new MesHttpClientOptions
-            {
-                BaseUrl = config.BaseUrl.Trim(),
-                TimeoutMilliseconds = config.TimeoutMilliseconds.Value,
-                MaxRetries = config.MaxRetries.Value,
-                RetryDelayMilliseconds = config.RetryDelayMilliseconds.Value,
-                MaxResponseContentBytes = config.MaxResponseContentBytes.Value,
-            };
-        }
+            var businessCodeField = config.BusinessCodeField?.Trim();
+            if (!string.IsNullOrEmpty(businessCodeField) && string.IsNullOrWhiteSpace(config.BusinessSuccessCode))
+                throw new InvalidOperationException("配置业务码字段时，必须填写 businessSuccessCode。");
 
-        public static string ParseEndpoint(string json)
-        {
-            ParseConfiguration(json);
-            var endpoint = (string)JObject.Parse(json)["endpoint"];
-            return endpoint.Trim();
+            return new MesDemoClientConfiguration
+            {
+                Options = new MesHttpClientOptions
+                {
+                    BaseUrl = config.BaseUrl.Trim(),
+                    TimeoutMilliseconds = config.TimeoutMilliseconds.Value,
+                    MaxRetries = config.MaxRetries.Value,
+                    RetryDelayMilliseconds = config.RetryDelayMilliseconds.Value,
+                    MaxResponseContentBytes = config.MaxResponseContentBytes.Value,
+                    ReturnServerErrorResponse = true,
+                },
+                Endpoint = config.Endpoint.Trim(),
+                BusinessCodeField = businessCodeField,
+                BusinessSuccessCode = config.BusinessSuccessCode?.Trim(),
+            };
         }
 
         public static string FormatObject(string json)
@@ -73,14 +77,21 @@ namespace InduLinkDemo.Helpers
 
         public static string CreateDefaultConfiguration()
         {
+            return CreateConfiguration("/upload", null);
+        }
+
+        public static string CreateConfiguration(string endpoint, string businessCodeField)
+        {
             var config = new MesHttpDemoConfiguration
             {
                 BaseUrl = DefaultBaseUrl,
-                Endpoint = "/upload",
+                Endpoint = endpoint,
                 TimeoutMilliseconds = 5000,
                 MaxRetries = 0,
                 RetryDelayMilliseconds = 500,
                 MaxResponseContentBytes = 1024 * 1024,
+                BusinessCodeField = businessCodeField,
+                BusinessSuccessCode = businessCodeField == null ? null : "0",
             };
             return SerializePretty(config);
         }
@@ -203,7 +214,17 @@ namespace InduLinkDemo.Helpers
             [DataMember(Name = "maxRetries", Order = 4)] public int? MaxRetries { get; set; }
             [DataMember(Name = "retryDelayMilliseconds", Order = 5)] public int? RetryDelayMilliseconds { get; set; }
             [DataMember(Name = "maxResponseContentBytes", Order = 6)] public int? MaxResponseContentBytes { get; set; }
+            [DataMember(Name = "businessCodeField", Order = 7, EmitDefaultValue = false)] public string BusinessCodeField { get; set; }
+            [DataMember(Name = "businessSuccessCode", Order = 8, EmitDefaultValue = false)] public string BusinessSuccessCode { get; set; }
         }
+    }
+
+    internal sealed class MesDemoClientConfiguration
+    {
+        public MesHttpClientOptions Options { get; set; }
+        public string Endpoint { get; set; }
+        public string BusinessCodeField { get; set; }
+        public string BusinessSuccessCode { get; set; }
     }
 
     internal sealed class MesDemoReceiverConfiguration
