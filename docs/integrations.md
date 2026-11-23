@@ -23,13 +23,11 @@ using (var mes = new MesHttpClient(new MesHttpClientOptions
 }
 ```
 
-`SendJsonAsync` 只接受 BaseUrl 下的安全相对端点，根节点必须是 JSON 对象；验证后正文仍按调用方原始空格和字段顺序进行 UTF-8 POST，不重新序列化。`Content-Type` 和 `Accept` 为 `application/json`。2xx/3xx/4xx 原样返回；默认不重试，只有显式配置时才对 5xx、网络错误和超时进行有界重试，避免非幂等报工重复。
+`SendJsonAsync` 只接受 BaseUrl 下的安全相对端点，根节点必须是 JSON 对象；验证后正文仍按调用方原始空格和字段顺序进行 UTF-8 POST，不重新序列化。`Content-Type` 和 `Accept` 为 `application/json`。2xx/3xx/4xx 原样返回；默认不重试，只有显式配置时才对 5xx、网络错误和超时进行有界重试，避免重复执行非幂等 POST。
 
 调用方可设置 `ReturnServerErrorResponse = true`，在重试用尽后读取最后一次 5xx 的 HTTP 状态码和原始正文。可以用 `response.ReadBusinessResult("code")` 提取业务码和提示，结合 HTTP 状态及现场约定的成功码判断结果。
 
-WPF Demo 的 MES 页提供静音、气密和打标的联调模板。扫码校验 POST 到 `AddEquipInfo/check`，结果上报 POST 到 `AddEquipInfo`。载入模板后可编辑地址、工位、条码和测量数据，应用配置后手动发送。模板默认指向本机，使用示例编号。
-
-在联调配置中填写 `businessCodeField` 和 `businessSuccessCode` 可查看业务结果。模板预填 `code` 和 `"0"`，适用的字段名和成功值以实际 MES 回包为准。界面同时显示 HTTP 状态和原始正文。
+WPF Demo 的 MES 页支持填写相对端点和 JSON 正文。发送后可查看 HTTP 状态和原始回包。需要查看业务结果时，可根据服务端约定配置 `businessCodeField` 和 `businessSuccessCode`。
 
 `MesJsonReceiver` 通过 `HttpListener` 接收任意相对路径的 POST JSON 对象，默认只监听本机。非本机监听必须使用 HTTPS 并配置 Authorization 请求头完整值。
 

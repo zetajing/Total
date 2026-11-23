@@ -77,21 +77,14 @@ namespace InduLinkDemo.Helpers
 
         public static string CreateDefaultConfiguration()
         {
-            return CreateConfiguration("/upload", null);
-        }
-
-        public static string CreateConfiguration(string endpoint, string businessCodeField)
-        {
             var config = new MesHttpDemoConfiguration
             {
                 BaseUrl = DefaultBaseUrl,
-                Endpoint = endpoint,
+                Endpoint = "/upload",
                 TimeoutMilliseconds = 5000,
                 MaxRetries = 0,
                 RetryDelayMilliseconds = 500,
                 MaxResponseContentBytes = 1024 * 1024,
-                BusinessCodeField = businessCodeField,
-                BusinessSuccessCode = businessCodeField == null ? null : "0",
             };
             return SerializePretty(config);
         }

@@ -42,17 +42,6 @@ namespace InduLinkDemo.Views
             UpdateClientState(false, "配置已修改，请重新应用");
         }
 
-        private void LoadStationTemplateButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (MesStationTemplateBox.SelectedItem is not ComboBoxItem { Tag: string template }) return;
-
-            var (configuration, payload) = MesStationTemplates.Create(template, DateTime.Now);
-            ResetClient();
-            MesConfigJsonTextBox.Text = configuration;
-            MesPayloadJsonTextBox.Text = payload;
-            UpdateClientState(false, "模板已载入，请填写地址和报文字段");
-        }
-
         private void FormatConfigButton_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -220,11 +209,11 @@ namespace InduLinkDemo.Views
             catch (Exception) when (cancellation.IsCancellationRequested) { }
             catch (OperationCanceledException)
             {
-                DisplaySendFailure("请求超时", "结果未确认，请核对 MES 记录后再发送");
+                DisplaySendFailure("请求超时", "服务端处理结果未确认");
             }
             catch (HttpRequestException ex)
             {
-                DisplaySendFailure("通信失败", "结果未确认，请核对 MES 记录后再发送");
+                DisplaySendFailure("通信失败", "服务端处理结果未确认");
                 _ctx.HandleError("MES HTTP 通信失败。", ex, false);
             }
             catch (Exception ex)
@@ -287,7 +276,7 @@ namespace InduLinkDemo.Views
             if (cancellation != null)
             {
                 cancellation.Cancel();
-                DisplaySendFailure("请求已取消", "结果未确认，请核对 MES 记录后再发送");
+                DisplaySendFailure("请求已取消", "服务端处理结果未确认");
             }
             client?.Dispose();
             if (_initialized) UpdateClientState(false, "配置未应用");

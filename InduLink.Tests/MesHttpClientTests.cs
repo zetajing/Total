@@ -69,7 +69,7 @@ namespace InduLink.Tests
         [TestCase(1)]
         public async Task RawServerErrorReturnsFinalResponseWithoutExtraRetry(int retries)
         {
-            // 联调可查看 5xx 原文，显式重试次数用完后不能再次提交报工。
+            // 重试用尽后返回最后一次 HTTP 响应，避免再次发送 POST。
             var handler = new QueueHandler(
                 Response(HttpStatusCode.BadGateway, "first-response"),
                 Response(HttpStatusCode.ServiceUnavailable, "last-response"));
@@ -78,7 +78,7 @@ namespace InduLink.Tests
             options.ReturnServerErrorResponse = true;
             using var client = new MesHttpClient(options, handler, true);
 
-            var result = await client.SendJsonAsync("AddEquipInfo", "{}", CancellationToken.None);
+            var result = await client.SendJsonAsync("events/upload", "{}", CancellationToken.None);
 
             Assert.That(handler.RequestCount, Is.EqualTo(retries + 1));
             Assert.That(result.StatusCode, Is.EqualTo(retries == 0 ? 502 : 503));
@@ -97,7 +97,7 @@ namespace InduLink.Tests
         {
             var handler = new QueueHandler(Response(HttpStatusCode.OK, body));
             using var client = new MesHttpClient(CreateOptions(), handler, true);
-            var response = await client.SendJsonAsync("AddEquipInfo/check", "{}", CancellationToken.None);
+            var response = await client.SendJsonAsync("custom/check", "{}", CancellationToken.None);
 
             Assert.That(response.ReadBusinessResult(field), Is.EqualTo((code, message)));
             Assert.That(response.Body, Is.EqualTo(body));
