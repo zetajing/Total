@@ -6,14 +6,15 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement;
 using SdkDataType = IndustrialCommSdk.Abstractions.DataType;
 
 namespace S7time
 {
     public partial class Form1 : Form
     {
+        private readonly CancellationTokenSource _formClosed = new CancellationTokenSource();
         private SiemensS7Client _client;
+        private bool _operationInProgress;
 
         public Form1()
         {
@@ -22,6 +23,10 @@ namespace S7time
 
         private async void connect_Click(object sender, EventArgs e)
         {
+            if (_operationInProgress) return;
+
+            var cancellationToken = _formClosed.Token;
+            SetOperationInProgress(true);
             try
             {
                 _client?.Dispose();
@@ -38,32 +43,47 @@ namespace S7time
                         OperationTimeoutMilliseconds = 5000
                     });
 
-                await _client.ConnectAsync(CancellationToken.None);
+                await _client.ConnectAsync(cancellationToken);
 
-                logview.AppendText("连接成功\r\n");
+                if (!cancellationToken.IsCancellationRequested)
+                    logview.AppendText("连接成功\r\n");
             }
             catch (Exception ex)
             {
+                if (cancellationToken.IsCancellationRequested) return;
+
                 _client?.Dispose();
                 _client = null;
                 logview.AppendText("连接失败：" + ex.Message + "\r\n");
-
+            }
+            finally
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                    SetOperationInProgress(false);
             }
         }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            _formClosed.Cancel();
             _client?.Dispose();
+            _formClosed.Dispose();
             base.OnFormClosed(e);
         }
 
         private async void read_Click(object sender, EventArgs e)
         {
-            if (_client == null || !_client.IsConnected)
+            if (_operationInProgress) return;
+
+            var client = _client;
+            if (client == null || !client.IsConnected)
             {
                 MessageBox.Show("请先连接 PLC");
                 return;
             }
 
+            var cancellationToken = _formClosed.Token;
+            SetOperationInProgress(true);
             try
             {
                 SdkDataType dataType;
@@ -89,17 +109,15 @@ namespace S7time
                         return;
                 }
 
-                var totalWatch = Stopwatch.StartNew();
+                var readRequest = new ReadRequest(client.DeviceId, read_address.Text.Trim(), dataType, length);
+                var writeRequest = new WriteRequest(client.DeviceId, write_address.Text.Trim(), SdkDataType.Bool, true);
 
+                var totalWatch = Stopwatch.StartNew();
                 var readWatch = Stopwatch.StartNew();
-                var readResult = await _client.ReadAsync(
-                    new ReadRequest(
-                        _client.DeviceId,
-                        read_address.Text.Trim(),
-                        dataType,
-                        length),
-                    CancellationToken.None);
+                var readResult = await client.ReadAsync(readRequest, cancellationToken);
                 readWatch.Stop();
+
+                if (cancellationToken.IsCancellationRequested) return;
 
                 if (readResult.Quality != QualityStatus.Good)
                 {
@@ -108,18 +126,16 @@ namespace S7time
                 }
 
                 var delayWatch = Stopwatch.StartNew();
-                await Task.Delay(50);
+                await Task.Delay(50, cancellationToken);
                 delayWatch.Stop();
 
+                if (cancellationToken.IsCancellationRequested) return;
+
                 var writeWatch = Stopwatch.StartNew();
-                await _client.WriteAsync(
-                    new WriteRequest(
-                        _client.DeviceId,
-                        write_address.Text.Trim(),
-                        SdkDataType.Bool,
-                        true),
-                    CancellationToken.None);
+                await client.WriteAsync(writeRequest, cancellationToken);
                 writeWatch.Stop();
+
+                if (cancellationToken.IsCancellationRequested) return;
 
                 totalWatch.Stop();
 
@@ -137,8 +153,21 @@ namespace S7time
             }
             catch (Exception ex)
             {
-                logview.AppendText("错误：" + ex.Message + Environment.NewLine);
+                if (!cancellationToken.IsCancellationRequested)
+                    logview.AppendText("错误：" + ex.Message + Environment.NewLine);
             }
+            finally
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                    SetOperationInProgress(false);
+            }
+        }
+
+        private void SetOperationInProgress(bool value)
+        {
+            _operationInProgress = value;
+            connect.Enabled = !value;
+            read.Enabled = !value;
         }
     }
 }

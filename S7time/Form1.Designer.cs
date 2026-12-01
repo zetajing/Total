@@ -83,9 +83,9 @@
             // 
             this.read.Location = new System.Drawing.Point(718, 60);
             this.read.Name = "read";
-            this.read.Size = new System.Drawing.Size(75, 27);
+            this.read.Size = new System.Drawing.Size(110, 27);
             this.read.TabIndex = 5;
-            this.read.Text = "读取";
+            this.read.Text = "读取并写入";
             this.read.UseVisualStyleBackColor = true;
             this.read.Click += new System.EventHandler(this.read_Click);
             // 
