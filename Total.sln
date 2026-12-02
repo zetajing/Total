@@ -16,6 +16,7 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{6FCFA53C-7A3B-4D35-80B7-FF8A19423179}"
 	ProjectSection(SolutionItems) = preProject
 		README.md = README.md
+		S7TriggerRecorder\使用说明.md = S7TriggerRecorder\使用说明.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{5B8B6892-2BA5-4C6D-8A65-7B83872B9D1E}"
@@ -24,7 +25,11 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{5B8B6892-2
 		docs\architecture.md = docs\architecture.md
 		docs\engineering-notes.md = docs\engineering-notes.md
 		docs\integrations.md = docs\integrations.md
+		docs\protocol-console.md = docs\protocol-console.md
+		docs\protocol-simulators.md = docs\protocol-simulators.md
 		docs\protocols.md = docs\protocols.md
+		docs\reliability-regressions.md = docs\reliability-regressions.md
+		docs\snap7-server.md = docs\snap7-server.md
 		docs\storage.md = docs\storage.md
 	EndProjectSection
 EndProject

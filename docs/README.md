@@ -9,6 +9,7 @@
 | 了解模块边界、命名空间、配置和运行时 | [架构与配置](architecture.md) |
 | 复制单协议 Options + Client 示例 | [协议参考](protocols.md) |
 | 从控制台接入 ADS，读取基础类型、字符串、时间和数组 | [ADS 控制台实战](protocols.md#ads-控制台实战) |
+| 在未安装 TwinCAT 的机器上部署独立 ADS Router | [TwinCAT ADS](protocols.md#twincat-ads) |
 | 从控制台接入 Modbus TCP/RTU、S7、MC、OPC UA、MQTT、Redis | [其他协议控制台实战](protocol-console.md) |
 | 接入 SQL Server 或 MySQL 历史库 | [历史存储](storage.md) |
 | 接入 MES、HTTP、MQTT Broker、WebSocket、FTP | [集成能力](integrations.md) |
@@ -21,6 +22,7 @@
 | --- | --- |
 | 查看稳定性设计、协议审查和验证边界 | [工程记录](engineering-notes.md) |
 | 查看构建、测试和 Demo | [根目录 README](../README.md) |
+| 使用 S7 字符串触发记录器 | [S7TriggerRecorder 使用说明](../S7TriggerRecorder/使用说明.md) |
 
 ## 文档约定
 

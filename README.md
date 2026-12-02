@@ -13,6 +13,7 @@
 | Siemens S7 | `InduLink.Protocols.S7` |
 | Mitsubishi MC 3E | `InduLink.Protocols.Mc` |
 | TwinCAT ADS | `InduLink.Protocols.Ads` |
+| TwinCAT ADS 独立 TCP Router | `InduLink.Protocols.Ads.Router` |
 | OPC UA | `InduLink.Protocols.OpcUa` |
 | MQTT | `InduLink.Protocols.Mqtt` |
 | Redis Key/Value | `InduLink.Protocols.Redis` |
@@ -100,6 +101,8 @@ bool running = values.GetByName<bool>("Running");
 - `InduLinkDemo.Snap7Server`：x86 本地 Snap7 通信模拟器，用于在没有实体 PLC 时验证 S7 Demo 的 DB1 多个 Bool/INT/DINT/REAL 点位读写。
 - `InduLink.Simulation`：可独立使用的 Modbus TCP / OPC UA 模拟服务，支持内存点位、真实客户端读写和周期变化；Demo 的“虚拟 PLC”页面提供启动与编辑入口，可通过“在客户端打开”将当前端点和点位预填到对应调试页面。
 - `InduLinkMinimal.WinForms`：直接引用所需模块的最小验证程序，不依赖聚合程序集。
+- `S7TriggerRecorder`：WinForms 版 S7 字符串触发记录器，按触发位只读采样 DB 字符串、按天导出 CSV；使用说明见 [使用说明](S7TriggerRecorder/使用说明.md)。
+- `InduLink.AdsRouter.Host`：独立 ADS TCP Router 宿主，用于未安装 TwinCAT 的机器连接远程 ADS 设备；配置见 [TwinCAT ADS](docs/protocols.md#twincat-ads)。
 
 ## 重要边界
 
