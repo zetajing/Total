@@ -9,6 +9,13 @@ namespace InduLink.Diagnostics
     public interface IInduLinkLogger
     {
         /// <summary>
+        ///     指示是否启用 Trace 级别。调用方在拼接高成本诊断文本前应先检查此值，
+        ///     否则空日志记录器或已关闭的日志级别仍会承担字符串格式化的开销。
+        ///     默认返回 true，现有实现无需修改即可继续工作。
+        /// </summary>
+        bool IsTraceEnabled => true;
+
+        /// <summary>
         ///     记录一条详细的跟踪日志。
         ///     通常用于开发调试阶段，输出最细粒度的诊断信息，在生产环境中可能被禁用。
         /// </summary>
@@ -56,6 +63,11 @@ namespace InduLink.Diagnostics
         private NullInduLinkLogger()
         {
         }
+
+        /// <summary>
+        ///     Trace 级别始终关闭：没有输出时不需要调用方拼装诊断文本。
+        /// </summary>
+        public bool IsTraceEnabled => false;
 
         /// <summary>
         ///     跟踪日志 — 不执行任何操作。

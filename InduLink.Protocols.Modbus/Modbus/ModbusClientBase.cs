@@ -204,8 +204,11 @@ namespace InduLink.Protocols.Modbus
             var plan = new BatchSplitPlan(Kind, BatchOperationKind.Read, BuildReadPlanGroups(parsedItems), requests.Count);
 
             Logger.Info(BatchPlanDiagnostics.FormatSummary("Modbus.ReadMany", DeviceId, plan));
-            foreach (var planGroup in plan.Groups)
-                Logger.Trace(BatchPlanDiagnostics.FormatGroup("Modbus.ReadMany", DeviceId, plan, planGroup));
+            if (Logger.IsTraceEnabled)
+            {
+                foreach (var planGroup in plan.Groups)
+                    Logger.Trace(BatchPlanDiagnostics.FormatGroup("Modbus.ReadMany", DeviceId, plan, planGroup));
+            }
 
             var groups = parsedItems.GroupBy(x => x.Address.Area);
 

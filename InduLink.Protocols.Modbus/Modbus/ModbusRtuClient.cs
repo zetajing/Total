@@ -85,7 +85,8 @@ namespace InduLink.Protocols.Modbus
             try
             {
                 var header = ReadExact(2, cancellationToken, received);
-                Logger.Trace(string.Format("Modbus RTU RAW response header | Slave={0} | Function=0x{1:X2} | FirstBytesElapsed={2}ms", header[0], header[1], stopwatch.ElapsedMilliseconds));
+                if (Logger.IsTraceEnabled)
+                    Logger.Trace(string.Format("Modbus RTU RAW response header | Slave={0} | Function=0x{1:X2} | FirstBytesElapsed={2}ms", header[0], header[1], stopwatch.ElapsedMilliseconds));
                 if ((header[1] & 0x80) != 0)
                     ReadExact(3, cancellationToken, received); // 异常码 + CRC
                 else if (header[1] >= 1 && header[1] <= 4)

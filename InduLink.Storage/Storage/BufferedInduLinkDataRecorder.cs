@@ -156,7 +156,8 @@ namespace InduLink.Storage
                 if (_queue.TryAdd(records))
                 {
                     Interlocked.Add(ref _acceptedRecordCount, records.Length);
-                    _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch queued | Records={0} | QueuedBatches={1}", records.Length, _queue.Count));
+                    if (_logger.IsTraceEnabled)
+                        _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch queued | Records={0} | QueuedBatches={1}", records.Length, _queue.Count));
                     return true;
                 }
             }
@@ -339,7 +340,8 @@ namespace InduLink.Storage
                     Interlocked.Add(ref _writtenRecordCount, records.Count);
                     Interlocked.Exchange(ref _lastSuccessfulWriteUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
                     Volatile.Write(ref _lastError, null);
-                    _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch written | Records={0} | Attempt={1} | Elapsed={2}ms", records.Count, attempt + 1, stopwatch.ElapsedMilliseconds));
+                    if (_logger.IsTraceEnabled)
+                        _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch written | Records={0} | Attempt={1} | Elapsed={2}ms", records.Count, attempt + 1, stopwatch.ElapsedMilliseconds));
                     return;
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && attempt < _options.RetryCount)

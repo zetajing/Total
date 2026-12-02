@@ -178,12 +178,14 @@ namespace InduLink.Runtime.Polling
                 var mergedRequests = new List<ReadRequest>();
                 // Addresses can be case-sensitive (for example MQTT topics and Redis keys).
                 var requestIndexes = new Dictionary<string, int>(StringComparer.Ordinal);
+                // 合并、映射结果和回填三个阶段都要用同一个 key；按引用缓存后每个请求每周期只拼接一次。
+                var keyByRequest = new Dictionary<ReadRequest, string>(ReferenceEqualityComparer.Instance);
 
                 foreach (var registration in due)
                 {
                     foreach (var request in registration.Request.Items)
                     {
-                        var key = CreateRequestKey(request);
+                        var key = GetRequestKey(keyByRequest, request);
                         if (!requestIndexes.ContainsKey(key))
                         {
                             requestIndexes[key] = mergedRequests.Count;
@@ -195,7 +197,7 @@ namespace InduLink.Runtime.Polling
                 if (mergedRequests.Count == 0)
                     return;
 
-                var valuesByKey = await ExecutePollingReadsAsync(mergedRequests).ConfigureAwait(false);
+                var valuesByKey = await ExecutePollingReadsAsync(mergedRequests, keyByRequest).ConfigureAwait(false);
                 _cts.Token.ThrowIfCancellationRequested();
 
                 foreach (var registration in due)
@@ -208,7 +210,7 @@ namespace InduLink.Runtime.Polling
                     foreach (var request in registration.Request.Items)
                     {
                         DataValue value;
-                        if (valuesByKey.TryGetValue(CreateRequestKey(request), out value))
+                        if (valuesByKey.TryGetValue(GetRequestKey(keyByRequest, request), out value))
                         {
                             values.Add(value);
                         }
@@ -255,7 +257,9 @@ namespace InduLink.Runtime.Polling
                 }
             }
 
-            private async Task<Dictionary<string, DataValue>> ExecutePollingReadsAsync(IReadOnlyList<ReadRequest> mergedRequests)
+            private async Task<Dictionary<string, DataValue>> ExecutePollingReadsAsync(
+                IReadOnlyList<ReadRequest> mergedRequests,
+                IDictionary<ReadRequest, string> keyByRequest)
             {
                 var valuesByKey = new Dictionary<string, DataValue>(StringComparer.Ordinal);
                 var batches = CreatePollingReadBatches(mergedRequests);
@@ -271,7 +275,7 @@ namespace InduLink.Runtime.Polling
                         if (client == null)
                             throw new OperationCanceledException(_cts.Token);
                         var result = await client.ReadManyAsync(batch, _cts.Token).ConfigureAwait(false);
-                        MapBatchResults(batch, result, valuesByKey);
+                        MapBatchResults(batch, result, valuesByKey, keyByRequest);
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                     {
@@ -289,7 +293,7 @@ namespace InduLink.Runtime.Polling
                                 batches.Count,
                                 batch.Count),
                             ex);
-                        MapFailedBatch(batch, valuesByKey, ex.Message);
+                        MapFailedBatch(batch, valuesByKey, ex.Message, keyByRequest);
                     }
                 }
 
@@ -310,16 +314,20 @@ namespace InduLink.Runtime.Polling
                         var planned = ExtractReadBatches(plan);
                         if (planned.Count > 0)
                         {
-                            _logger.Trace(
-                                string.Format(
-                                    CultureInfo.InvariantCulture,
-                                    "Polling batch plan | Device={0} | Protocol={1} | Planner={2} | OriginalRequests={3} | PlannedBatches={4} | SavedCalls={5}",
-                                    _deviceId,
-                                    _capabilities.DisplayName,
-                                    _planner.GetType().Name,
-                                    plan.OriginalRequestCount,
-                                    plan.PlannedRequestCount,
-                                    plan.SavedRequestCount));
+                            if (_logger.IsTraceEnabled)
+                            {
+                                _logger.Trace(
+                                    string.Format(
+                                        CultureInfo.InvariantCulture,
+                                        "Polling batch plan | Device={0} | Protocol={1} | Planner={2} | OriginalRequests={3} | PlannedBatches={4} | SavedCalls={5}",
+                                        _deviceId,
+                                        _capabilities.DisplayName,
+                                        _planner.GetType().Name,
+                                        plan.OriginalRequestCount,
+                                        plan.PlannedRequestCount,
+                                        plan.SavedRequestCount));
+                            }
+
                             return planned;
                         }
                     }
@@ -384,13 +392,14 @@ namespace InduLink.Runtime.Polling
             private static void MapBatchResults(
                 IReadOnlyList<ReadRequest> batch,
                 BatchReadResult result,
-                IDictionary<string, DataValue> valuesByKey)
+                IDictionary<string, DataValue> valuesByKey,
+                IDictionary<ReadRequest, string> keyByRequest)
             {
                 var values = result == null || result.Values == null ? new DataValue[0] : result.Values;
                 for (var i = 0; i < batch.Count; i++)
                 {
                     var request = batch[i];
-                    valuesByKey[CreateRequestKey(request)] = i < values.Count
+                    valuesByKey[GetRequestKey(keyByRequest, request)] = i < values.Count
                         ? values[i]
                         : new DataValue(
                             request.Address,
@@ -406,11 +415,12 @@ namespace InduLink.Runtime.Polling
             private static void MapFailedBatch(
                 IReadOnlyList<ReadRequest> batch,
                 IDictionary<string, DataValue> valuesByKey,
-                string error)
+                string error,
+                IDictionary<ReadRequest, string> keyByRequest)
             {
                 foreach (var request in batch)
                 {
-                    valuesByKey[CreateRequestKey(request)] = new DataValue(
+                    valuesByKey[GetRequestKey(keyByRequest, request)] = new DataValue(
                         request.Address,
                         request.DataType,
                         null,
@@ -419,6 +429,22 @@ namespace InduLink.Runtime.Polling
                         DateTimeOffset.UtcNow,
                         error);
                 }
+            }
+
+            /// <summary>
+            /// 按引用缓存请求 key。批处理计划器可能返回原始请求实例，也可能返回新实例，
+            /// 因此这里保留未命中时的回退计算，不依赖调用方的实例复用。
+            /// </summary>
+            private static string GetRequestKey(IDictionary<ReadRequest, string> cache, ReadRequest request)
+            {
+                string key;
+                if (!cache.TryGetValue(request, out key))
+                {
+                    key = CreateRequestKey(request);
+                    cache[request] = key;
+                }
+
+                return key;
             }
 
             private async Task WaitForWakeAsync(TimeSpan delay)

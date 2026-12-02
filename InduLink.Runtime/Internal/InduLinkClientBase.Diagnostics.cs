@@ -235,22 +235,26 @@ namespace InduLink.Runtime
             return source;
         }
 
+        // Task.WaitAsync 的快路径不分配 TaskCompletionSource/WhenAny，而本方法在每个未同步完成的
+        // 读写操作上都会被调用。取消时它抛 TaskCanceledException（OperationCanceledException 子类），
+        // 调用方的 catch 分支和取消判定语义保持不变。
         private static async Task<T> AwaitWithCancellation<T>(Task<T> task, CancellationToken cancellationToken)
         {
             if (task == null) throw new ArgumentNullException(nameof(task));
             if (task.IsCompleted) return await task.ConfigureAwait(false);
-            var cancellation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using (cancellationToken.Register(() => cancellation.TrySetCanceled()))
-            {
-                var completed = await Task.WhenAny(task, cancellation.Task).ConfigureAwait(false);
-                if (completed != task) cancellationToken.ThrowIfCancellationRequested();
-                return await task.ConfigureAwait(false);
-            }
+            return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task AwaitWithCancellation(Task task, CancellationToken cancellationToken)
         {
-            await AwaitWithCancellation(WrapTask(task), cancellationToken).ConfigureAwait(false);
+            if (task == null) throw new ArgumentNullException(nameof(task));
+            if (task.IsCompleted)
+            {
+                await task.ConfigureAwait(false);
+                return;
+            }
+
+            await task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         private bool RetainOperationLockUntilCoreCompletes(Task coreTask, string operationName)
@@ -291,13 +295,6 @@ namespace InduLink.Runtime
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
-            return true;
-        }
-
-        private static async Task<bool> WrapTask(Task task)
-        {
-            if (task == null) throw new ArgumentNullException(nameof(task));
-            await task.ConfigureAwait(false);
             return true;
         }
 
