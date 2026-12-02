@@ -200,8 +200,8 @@ namespace InduLink.Runtime.Polling
             var builder = new StringBuilder();
             foreach (var value in values)
             {
-                if (builder.Length > 0) builder.Append('|');
-                builder.Append(value.Address).Append(':').Append(value.Quality).Append(':');
+                AppendText(builder, value.Address);
+                builder.Append((int)value.Quality).Append(':');
                 AppendValue(builder, value.Value);
             }
             return builder.ToString();
@@ -211,32 +211,48 @@ namespace InduLink.Runtime.Polling
         {
             if (value == null)
             {
-                builder.Append("<null>");
+                builder.Append('N');
                 return;
             }
 
-            var bytes = value as byte[];
-            if (bytes != null)
+            if (value is string text)
             {
-                builder.Append(Convert.ToBase64String(bytes));
+                builder.Append('T');
+                AppendText(builder, text);
                 return;
             }
 
-            if (!(value is string) && value is IEnumerable sequence)
+            if (value is byte[] bytes)
+            {
+                builder.Append('B');
+                AppendText(builder, Convert.ToBase64String(bytes));
+                return;
+            }
+
+            if (value is IEnumerable sequence)
             {
                 builder.Append('[');
-                var first = true;
                 foreach (var item in sequence)
-                {
-                    if (!first) builder.Append(',');
                     AppendValue(builder, item);
-                    first = false;
-                }
                 builder.Append(']');
                 return;
             }
 
-            builder.Append(Convert.ToString(value, CultureInfo.InvariantCulture));
+            builder.Append('V');
+            AppendText(builder, Convert.ToString(value, CultureInfo.InvariantCulture));
+        }
+
+        private static void AppendText(StringBuilder builder, string text)
+        {
+            // 长度前缀让文本里的分隔符不会被当成点位或序列元素的边界。
+            if (text == null)
+            {
+                builder.Append("-1:");
+                return;
+            }
+
+            builder.Append(text.Length).Append(':');
+            builder.Append(text);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -32,6 +33,39 @@ namespace InduLink.Tests
                 CollectionAssert.AreEqual(addresses, received.Task.Result.Values.Select(value => value.Address).ToArray());
                 Assert.AreSame(received.Task.Result.Values[0], received.Task.Result.Values[2]);
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task Polling_ReportsDistinctValuesWithPreviouslyIdenticalFingerprints(bool is_sequence)
+        {
+            const int POLLING_INTERVAL_MS = 20;
+            const int CALLBACK_TIMEOUT_MS = 2000;
+            object initial_value = is_sequence ? new[] { "a,b" } : null;
+            object changed_value = is_sequence ? new[] { "a", "b" } : "<null>";
+            var reported_values = new ConcurrentQueue<object>();
+            var changed = NewSignal();
+            using var client = new PollingClient("change-device");
+            await using var scheduler = new PollingScheduler();
+            var read_count = 0;
+            // 前两轮返回内容相同的值，验证订阅只报告第一次和后续真正的变化。
+            client.ReadValue = () => ++read_count <= 2
+                ? (is_sequence ? new[] { "a,b" } : initial_value)
+                : changed_value;
+
+            var request = new SubscriptionRequest("changes", client.DeviceId,
+                new[] { new ReadRequest(client.DeviceId, "D0", DataType.String) },
+                TimeSpan.FromMilliseconds(POLLING_INTERVAL_MS), true);
+            await scheduler.SubscribeAsync(client, request, (sender, args) =>
+            {
+                var value = args.Values[0].Value;
+                reported_values.Enqueue(value);
+                if (ReferenceEquals(value, changed_value))
+                    changed.TrySetResult(true);
+            }, CancellationToken.None);
+
+            await CompletesWithin(changed.Task, CALLBACK_TIMEOUT_MS);
+            Assert.AreEqual(2, reported_values.Count);
         }
 
         [Test]
@@ -326,6 +360,7 @@ namespace InduLink.Tests
             public bool IsConnected { get { return true; } }
             public ProtocolCapabilities Capabilities { get; private set; }
             public bool BlockReads { get; set; }
+            public Func<object> ReadValue { get; set; }
             public TaskCompletionSource<bool> ReadStarted { get; } = NewSignal();
             public TaskCompletionSource<bool> ReleaseRead { get; } = NewSignal();
 
@@ -344,7 +379,11 @@ namespace InduLink.Tests
 
                 var values = new List<DataValue>();
                 foreach (var request in requests)
-                    values.Add(Good(request.Address));
+                {
+                    values.Add(ReadValue == null ? Good(request.Address) : new DataValue(
+                        request.Address, request.DataType, ReadValue(), null,
+                        QualityStatus.Good, DateTimeOffset.UtcNow, null));
+                }
                 return new BatchReadResult(values);
             }
 
