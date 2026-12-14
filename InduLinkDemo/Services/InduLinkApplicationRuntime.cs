@@ -48,6 +48,21 @@ namespace InduLinkDemo.Services
         public bool IsRunning { get; private set; }
         public IInduLinkTagGateway TagGateway { get { return _tagGateway; } }
 
+        public DeviceMonitoringSnapshot GetMonitoringSnapshot(string name)
+        {
+            var host = Volatile.Read(ref _host);
+            if (host == null || !host.Devices.TryGetValue(name, out var device)) return null;
+            try
+            {
+                return device.GetMonitoringSnapshot();
+            }
+            catch (ObjectDisposedException) when (host != Volatile.Read(ref _host))
+            {
+                // 重载切换宿主时，界面下一次刷新会读取新设备。
+                return null;
+            }
+        }
+
         public event EventHandler<RuntimeDevicesChangedEventArgs> DevicesChanged;
         public event EventHandler<RuntimeDeviceStateEventArgs> DeviceStateChanged;
         public event EventHandler<RuntimeValuesEventArgs> ValuesReceived;
@@ -134,8 +149,15 @@ namespace InduLinkDemo.Services
 
             host.DeviceStateChanged -= Host_DeviceStateChanged;
             host.ValuesReceived -= Host_ValuesReceived;
-            await host.StopAsync(cancellationToken).ConfigureAwait(false);
-            host.Dispose();
+            // 此时旧宿主已经从运行服务摘除，取消等待也必须继续释放它。
+            try
+            {
+                await host.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await host.DisposeAsync().ConfigureAwait(false);
+            }
         }
 
         private void Host_DeviceStateChanged(object sender, InduLinkDeviceStateChangedEventArgs e)

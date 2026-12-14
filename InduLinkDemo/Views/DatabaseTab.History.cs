@@ -89,13 +89,21 @@ namespace InduLinkDemo.Views
         private void UpdateMetrics()
         {
             var snapshot = _recorder?.GetSnapshot();
-            MetricsTextBlock.Text = snapshot == null
-                ? "队列 0 · 已接收 0 · 已写入 0 · 丢弃 0 · 失败 0"
-                : string.Format(System.Globalization.CultureInfo.InvariantCulture, "队列 {0} · 已接收 {1} · 已写入 {2} · 丢弃 {3} · 失败 {4} · 最近写入 {5}{6}",
-                    snapshot.QueuedBatchCount, snapshot.AcceptedRecordCount, snapshot.WrittenRecordCount,
-                    snapshot.DroppedRecordCount, snapshot.WriteFailureCount,
-                    snapshot.LastSuccessfulWrite.HasValue ? snapshot.LastSuccessfulWrite.Value.ToLocalTime().ToString("HH:mm:ss") : "--",
-                    string.IsNullOrWhiteSpace(snapshot.LastError) ? string.Empty : " · " + snapshot.LastError);
+            if (snapshot == null)
+            {
+                MetricsTextBlock.Text = "记录器未运行";
+                return;
+            }
+
+            var last_write = snapshot.LastSuccessfulWrite?.ToLocalTime().ToString("HH:mm:ss");
+            var message = string.IsNullOrWhiteSpace(snapshot.LastError)
+                ? string.Empty : " · " + snapshot.LastError;
+            // 下一批成功会清除最近错误，但历史未确认数量仍须提醒操作员核对。
+            MetricsTextBlock.Text =
+                $"队列 {snapshot.QueuedBatchCount} · 已接收 {snapshot.AcceptedRecordCount}" +
+                $" · 已写入 {snapshot.WrittenRecordCount} · 未确认 {snapshot.UnconfirmedRecordCount}" +
+                $" · 丢弃 {snapshot.DroppedRecordCount} · 失败 {snapshot.WriteFailureCount}" +
+                $" · 最近写入 {last_write ?? "--"}{message}";
         }
 
         private void InitializeFilterComboBoxes()

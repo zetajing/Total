@@ -55,7 +55,8 @@
                 <StackPanel>
                     <TextBlock FontWeight="SemiBold" Foreground="#1E3A5F" Text="状态" />
                     <TextBlock x:Name="StatusTextBlock" Margin="0,6,0,0" Foreground="#475569" Text="未启用" />
-                    <TextBlock x:Name="MetricsTextBlock" Margin="0,6,0,0" Foreground="#475569" Text="队列 0 · 已接收 0 · 已写入 0 · 丢弃 0 · 失败 0" />
+                    <TextBlock x:Name="MetricsTextBlock" Margin="0,6,0,0" Foreground="#475569" TextWrapping="Wrap"
+                               Text="记录器未运行" />
                 </StackPanel>
             </Border>
 

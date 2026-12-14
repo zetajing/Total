@@ -14,6 +14,8 @@ using InduLink.Protocols.Modbus;
 using InduLink.Protocols.OpcUa;
 using InduLink.Runtime;
 using InduLinkDemo.Views;
+using InduLinkDemo.Services;
+using System.Reflection;
 using NUnit.Framework;
 
 namespace InduLink.Tests
@@ -131,6 +133,40 @@ namespace InduLink.Tests
                     finally { window.Close(); }
                 }
             });
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void CheckRuntimeDisplayCoalescesUpdatesByDeviceAndAddress()
+        {
+            EnsureTheme();
+            const string DEVICE = "sim";
+            const string ADDRESS = "D0";
+            const string LATEST = "latest";
+            const BindingFlags PRIVATE_METHOD = BindingFlags.Instance | BindingFlags.NonPublic;
+            var control = new DeviceRuntimeTab();
+            var type = typeof(DeviceRuntimeTab);
+            var receive = type.GetMethod("Runtime_ValuesReceived", PRIVATE_METHOD);
+            var apply = type.GetMethod("ApplyPendingValues", PRIVATE_METHOD);
+            var grid = (DataGrid)control.FindName("ValueGrid");
+            var rows = new[]
+            {
+                new RuntimeValueInfo { DeviceName = DEVICE, Address = ADDRESS, Value = "old" },
+                new RuntimeValueInfo { DeviceName = DEVICE, Address = ADDRESS, Value = LATEST },
+                new RuntimeValueInfo { DeviceName = DEVICE, Address = "D1" },
+                new RuntimeValueInfo { DeviceName = "other", Address = ADDRESS }
+            };
+            // 不依赖定时器调度，模拟一次刷新前多次采样。
+            foreach (var row in rows)
+            {
+                var args = new RuntimeValuesEventArgs(row.DeviceName, new[] { row }, null, null);
+                receive.Invoke(control, new object[] { null, args });
+            }
+            Assert.AreEqual(0, grid.Items.Count);
+            apply.Invoke(control, null);
+            Assert.AreEqual(3, grid.Items.Count);
+            var first = (RuntimeValueInfo)grid.Items[0];
+            Assert.AreEqual(LATEST, first.Value);
+            Assert.IsNotNull(control.FindName("DiagnosticsText"));
         }
 
         private static void EnsureTheme()
