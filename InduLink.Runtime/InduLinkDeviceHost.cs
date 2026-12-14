@@ -270,25 +270,29 @@ namespace InduLink.Runtime
 
         private void RaiseStateChanged(InduLinkDeviceStateChangedEventArgs args)
         {
-            try
-            {
-                DeviceStateChanged?.Invoke(this, args);
-            }
-            catch (Exception ex)
-            {
-                _logger.Error("Device state event handler failed.", ex);
-            }
+            NotifySubscribers(DeviceStateChanged, args);
         }
 
         private void RaiseValuesReceived(InduLinkDeviceValuesEventArgs args)
         {
-            try
+            NotifySubscribers(ValuesReceived, args);
+        }
+
+        private void NotifySubscribers<TEvent>(EventHandler<TEvent> handlers, TEvent args)
+            where TEvent : EventArgs
+        {
+            if (handlers == null) return;
+            // 单个界面或业务回调异常不能阻断其余订阅者。
+            foreach (EventHandler<TEvent> handler in handlers.GetInvocationList())
             {
-                ValuesReceived?.Invoke(this, args);
-            }
-            catch (Exception ex)
-            {
-                _logger.Error("Device values event handler failed.", ex);
+                try
+                {
+                    handler(this, args);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("设备事件处理失败 " + typeof(TEvent).Name, ex);
+                }
             }
         }
 

@@ -174,3 +174,22 @@ var sdk = new InduLinkSdk(registry, logger);
 - SDK 不替代急停、联锁和现场安全回路。
 
 更详细的可靠性和验证记录见 [工程记录](engineering-notes.md)；数据库边界见 [历史存储](storage.md)。
+
+## 宿主与实时样本
+
+DeviceHost 接管支持 IHostedReconnectClient 的 MQTT 客户端后，统一由宿主发起断线重连。
+独立 MQTT 客户端仍使用 AutoReconnect。宿主停止超时后，后台清理继续进行。
+清理完成前 StartAsync 会明确报错，清理失败时应先重试 StopAsync。
+
+~~~csharp
+// 使用当前订阅收到的最近有效样本，不额外读取 PLC。
+var device = host.Get("PLC01");
+if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
+{
+    UpdateDisplay(speed);
+}
+~~~
+
+名称按点表匹配，值类型必须一致。时间按样本时间戳计算，未来时间、质量异常、
+断线或超过有效期均返回 false。只在变化时通知的订阅可能因数值长期不变而过期。
+显示持续新鲜度时使用周期上报。事件处理器逐个隔离异常，耗时业务仍须自行移出回调。

@@ -2,6 +2,12 @@ using System.Collections.Generic;
 
 namespace InduLink.Abstractions
 {
+    /// <summary>设备被宿主接管后，只允许宿主调度持续重连。</summary>
+    public interface IHostedReconnectClient
+    {
+        void UseHostReconnect();
+    }
+
     /// <summary>
     /// Optional capability provider for protocol clients that need to override the SDK default capability matrix.
     /// Keep this interface separate from IInduLinkClient so existing clients and tests do not break.

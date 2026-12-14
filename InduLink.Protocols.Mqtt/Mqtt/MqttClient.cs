@@ -86,7 +86,7 @@ namespace InduLink.Protocols.Mqtt
     }
 
     /// <summary>MQTT 客户端。地址映射为 Topic；写入发布消息，读取返回订阅到的最新消息。</summary>
-    public sealed class MqttClient : InduLinkClientBase, IKeyValueClient
+    public sealed class MqttClient : InduLinkClientBase, IKeyValueClient, IHostedReconnectClient
     {
         private readonly MqttClientOptions _options;
         private readonly IMqttClient _client;
@@ -115,6 +115,13 @@ namespace InduLink.Protocols.Mqtt
             _client = new MqttFactory().CreateMqttClient();
             _client.ApplicationMessageReceivedAsync += OnMessageAsync;
             _client.DisconnectedAsync += OnDisconnectedAsync;
+        }
+
+        public void UseHostReconnect()
+        {
+            // 只修改构造时复制的选项，独立客户端保留原有策略。
+            _options.AutoReconnect = false;
+            CancelReconnect();
         }
 
         public event EventHandler<MqttMessageReceivedEventArgs> MessageReceived;

@@ -19,6 +19,7 @@ namespace InduLink.Runtime
         private CancellationTokenSource _runCancellation;
         private Task _reconnectTask;
         private string _subscriptionId;
+        private volatile DeviceSampleCache _samples;
         private string _lastError;
         private int _started;
         private int _disposed;
@@ -41,6 +42,8 @@ namespace InduLink.Runtime
             _valuesReceived = valuesReceived ?? throw new ArgumentNullException(nameof(valuesReceived));
             _logger = logger ?? NullInduLinkLogger.Instance;
             _shutdownTimeout = shutdownTimeout;
+            if (device.Client is IHostedReconnectClient managed)
+                managed.UseHostReconnect();
         }
 
         /// <summary>获取 devices.json 中的设备配置。</summary>
@@ -57,6 +60,18 @@ namespace InduLink.Runtime
 
         /// <summary>获取该设备是否已由主机启动。</summary>
         public bool IsStarted { get { return Volatile.Read(ref _started) != 0; } }
+
+        /// <summary>只取本次连接的有效样本，不发起通信。变化订阅长时间无新样本会过期。</summary>
+        public bool TryGetFresh<TValue>(string name, TimeSpan max_age, out TValue value)
+        {
+            value = default;
+            var samples = _samples;
+            if (samples == null || !IsStarted || !Device.Client.IsConnected) return false;
+            if (!samples.TryGetFresh(name, max_age, out value)) return false;
+            if (ReferenceEquals(samples, _samples)) return true;
+            value = default;
+            return false;
+        }
 
         /// <summary>按点位名称读取原始数据值。</summary>
         public Task<DataValue> ReadAsync(string tagName, CancellationToken cancellationToken = default)
@@ -299,7 +314,11 @@ namespace InduLink.Runtime
                         CreateReadRequests(),
                         TimeSpan.FromMilliseconds(_config.Runtime.PollingIntervalMilliseconds),
                         _config.Runtime.ReportOnChangeOnly);
-                    _subscriptionId = await Device.Client.SubscribeAsync(request, OnSubscriptionReceived, cancellationToken).ConfigureAwait(false);
+                    var samples = new DeviceSampleCache(Device.Client.Kind, Device.Tags.Tags);
+                    _samples = samples;
+                    _subscriptionId = await Device.Client.SubscribeAsync(
+                        request, (_, args) => OnSubscriptionReceived(samples, args),
+                        cancellationToken).ConfigureAwait(false);
                 }
 
                 _lastError = null;
@@ -312,6 +331,7 @@ namespace InduLink.Runtime
             catch (Exception ex)
             {
                 _lastError = ex.Message;
+                _samples = null;
                 _logger.Error("Device connect failed: " + Device.DeviceName, ex);
                 RaiseStateChanged();
             }
@@ -323,6 +343,8 @@ namespace InduLink.Runtime
 
         private async Task StopSubscriptionAsync(CancellationToken cancellationToken)
         {
+            // 旧订阅退出期间的迟到回调不能恢复上一连接的缓存。
+            _samples = null;
             if (string.IsNullOrWhiteSpace(_subscriptionId))
             {
                 return;
@@ -375,8 +397,10 @@ namespace InduLink.Runtime
             return requests;
         }
 
-        private void OnSubscriptionReceived(object sender, SubscriptionEvent args)
+        private void OnSubscriptionReceived(DeviceSampleCache samples, SubscriptionEvent args)
         {
+            if (!ReferenceEquals(_samples, samples)) return;
+            samples.Update(args.Values);
             try
             {
                 _valuesReceived(new InduLinkDeviceValuesEventArgs(Device.DeviceName, Device.Tags.Tags, args.Values, args.Timestamp));

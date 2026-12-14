@@ -337,8 +337,52 @@ namespace InduLink.Tests
             }
         }
 
-        private sealed class LifecycleClient : IInduLinkClient
+        [Test]
+        public async Task CheckFreshnessAndSubscriberIsolation()
         {
+            const string DEVICE = "device";
+            const string TAG = "Value";
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(DEVICE);
+                var config = Config(Device(DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                var device = host.Get(DEVICE);
+                bool has_received = false;
+                host.ValuesReceived += (_, _) => throw new IOException("handler failed");
+                host.ValuesReceived += (_, _) => has_received = true;
+                await host.StartAsync();
+                Assert.IsTrue(client.HasHostReconnect);
+                var lifetime = TimeSpan.FromMinutes(1);
+                Assert.IsFalse(device.TryGetFresh<int>(TAG, lifetime, out _));
+                client.Publish(GoodValue());
+                Assert.IsTrue(has_received);
+                Assert.IsTrue(device.TryGetFresh<int>(TAG, lifetime, out var value));
+                Assert.AreEqual(1, value);
+                Assert.IsFalse(device.TryGetFresh<int>(TAG, TimeSpan.Zero, out _));
+                await host.StopAsync();
+                client.Publish(GoodValue());
+                Assert.IsFalse(device.TryGetFresh<int>(TAG, lifetime, out _));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private sealed class LifecycleClient : IInduLinkClient, IHostedReconnectClient
+        {
+            private EventHandler<SubscriptionEvent> _handler;
+            public bool HasHostReconnect { get; private set; }
+            public void UseHostReconnect() => HasHostReconnect = true;
+
+            public void Publish(DataValue sample)
+            {
+                // 保留旧回调以模拟取消订阅后到达的最后一帧。
+                _handler(this, new SubscriptionEvent(DeviceId, new[] { sample }, sample.Timestamp));
+            }
+
             public LifecycleClient(string deviceId) { DeviceId = deviceId; }
 
             public string DeviceId { get; private set; }
@@ -387,6 +431,7 @@ namespace InduLink.Tests
                 CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                _handler = handler;
                 return Task.FromResult(request.SubscriptionKey);
             }
 
