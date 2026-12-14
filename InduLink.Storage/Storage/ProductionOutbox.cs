@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace InduLink.Storage;
+
+/// <summary>接收方按业务编号去重，仅在事务提交或确认已提交后返回成功。</summary>
+public interface IProductionSink
+{
+    Task SaveOnceAsync(
+        string event_id, IReadOnlyList<InduLinkDataRecord> records, CancellationToken token);
+}
+
+/// <summary>一个目录对应一个业务接收端。每次派送只尝试一次，失败保留原始记录。</summary>
+public sealed class ProductionOutbox
+{
+    private const string EXTENSION = ".pending";
+    private const string LOCK_FILE = ".delivery.lock";
+    private readonly string _directory;
+
+    private sealed record Batch(string EventId, InduLinkDataRecord[] Records);
+
+    public ProductionOutbox(string directory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        _directory = Directory.CreateDirectory(directory).FullName;
+    }
+
+    public void Enqueue(string event_id, params InduLinkDataRecord[] records)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(event_id);
+        ArgumentNullException.ThrowIfNull(records);
+        if (records.Length == 0 || Array.Exists(records, record => record == null))
+            throw new ArgumentException("生产记录不能为空。", nameof(records));
+
+        var path = GetPath(event_id);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new Batch(event_id, records));
+        var temporary = Path.Combine(_directory, Path.GetRandomFileName());
+        var has_created = false;
+        try
+        {
+            // 先刷盘再发布，消费者不会读取到只写了一半的 JSON。
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+            {
+                has_created = true;
+                stream.Write(payload);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // 同一编号不能覆盖另一份生产结果。
+            var existing = File.ReadAllBytes(path);
+            if (!payload.AsSpan().SequenceEqual(existing))
+                throw new InvalidOperationException("同一业务编号已存在不同的待提交数据。");
+        }
+        finally
+        {
+            if (has_created) File.Delete(temporary);
+        }
+    }
+
+    public async Task<int> DeliverPendingAsync(
+        IProductionSink sink, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        token.ThrowIfCancellationRequested();
+        var lock_path = Path.Combine(_directory, LOCK_FILE);
+        // 文件独占跨实例生效，异常退出后操作系统会释放锁。
+        using var lease = File.Open(lock_path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var delivered = 0;
+        foreach (var path in Directory.EnumerateFiles(_directory, "*" + EXTENSION))
+        {
+            token.ThrowIfCancellationRequested();
+            var payload = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
+            var batch = JsonSerializer.Deserialize<Batch>(payload);
+            if (batch == null || string.IsNullOrWhiteSpace(batch.EventId) ||
+                batch.Records is not { Length: > 0 } || GetPath(batch.EventId) != path ||
+                Array.Exists(batch.Records, record => record == null))
+                throw new InvalidDataException("生产记录或编号无效，已保留原文件。");
+
+            // 确认后才删除。提交后断网时由接收端使用同一编号识别重复请求。
+            var write = sink.SaveOnceAsync(batch.EventId, batch.Records, token);
+            await write.ConfigureAwait(false);
+            File.Delete(path);
+            delivered++;
+        }
+        return delivered;
+    }
+
+    private string GetPath(string event_id)
+    {
+        // 条码可能包含斜杠等路径字符，文件名不直接使用业务输入。
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(event_id));
+        return Path.Combine(_directory, Convert.ToHexString(hash) + EXTENSION);
+    }
+}

@@ -128,18 +128,19 @@ namespace InduLink.Tests
         }
 
         [Test]
-        public async Task BufferedRecorder_RetriesAndFlushesAcceptedRecordsOnStop()
+        public async Task CheckAnonymousWriteIsNotReplayed()
         {
             var store = new FakeStore { FailuresRemaining = 1 };
             using (var recorder = new BufferedInduLinkDataRecorder(store,
-                new BufferedDataRecorderOptions { BatchSize = 10, QueueCapacity = 2, RetryCount = 1 }))
+                new BufferedDataRecorderOptions { BatchSize = 10, QueueCapacity = 2 }))
             {
                 await recorder.StartAsync(CancellationToken.None);
                 Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, "device", new[] { GoodValue("D0", 7) }));
                 await recorder.StopAsync(CancellationToken.None);
                 var snapshot = recorder.GetSnapshot();
-                Assert.AreEqual(2, store.WriteCalls);
-                Assert.AreEqual(1, snapshot.WrittenRecordCount);
+                Assert.AreEqual(1, store.WriteCalls);
+                Assert.AreEqual(1, snapshot.UnconfirmedRecordCount);
+                Assert.AreEqual(0, snapshot.WrittenRecordCount);
                 Assert.AreEqual(1, snapshot.WriteFailureCount);
                 Assert.AreEqual(0, snapshot.DroppedRecordCount);
             }
@@ -150,7 +151,7 @@ namespace InduLink.Tests
         {
             var store = new FakeStore { BlockWrites = true };
             using (var recorder = new BufferedInduLinkDataRecorder(store,
-                new BufferedDataRecorderOptions { BatchSize = 1, QueueCapacity = 1, RetryCount = 0 }))
+                new BufferedDataRecorderOptions { BatchSize = 1, QueueCapacity = 1 }))
             {
                 await recorder.StartAsync(CancellationToken.None);
                 Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, "device", new[] { GoodValue("D0", 1) }));

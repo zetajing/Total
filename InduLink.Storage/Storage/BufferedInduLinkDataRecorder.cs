@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Data;
-using System.Data.SqlClient;
 using System.Globalization;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,9 +22,6 @@ namespace InduLink.Storage
         /// 使用上限可以防止数据库长期不可用时队列无限增长，最终耗尽上位机内存。
         /// </summary>
         public int QueueCapacity { get; set; } = 1000;
-        /// <summary>单批失败后的重试次数。重试仍失败时记录错误并放弃该批数据。</summary>
-        public int RetryCount { get; set; } = 2;
-
         /// <summary>
         /// Dispose 等待优雅排空的最长时间。超时后会取消后台写入并丢弃仍在队列中的批次；
         /// 若底层存储不响应取消，资源会在后台任务真正退出后再释放。
@@ -101,7 +95,7 @@ namespace InduLink.Storage
             // 配置错误属于编程错误，应在启动前立即报告，而不是让后台线程静默失败。
             if (_options.BatchSize <= 0) throw new ArgumentOutOfRangeException(nameof(options), "BatchSize 必须大于 0。");
             if (_options.QueueCapacity <= 0) throw new ArgumentOutOfRangeException(nameof(options), "QueueCapacity 必须大于 0。");
-            if (_options.RetryCount < 0) throw new ArgumentOutOfRangeException(nameof(options), "RetryCount 不能小于 0。");
+
             if (_options.DisposeTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "DisposeTimeout 必须大于 0。");
             _logger = logger ?? NullInduLinkLogger.Instance;
             _queue = new BlockingCollection<IReadOnlyCollection<InduLinkDataRecord>>(_options.QueueCapacity);
@@ -129,7 +123,7 @@ namespace InduLink.Storage
                 // Task.Run 把持续运行的队列消费者放到线程池，不占用 WPF UI 线程。
                 _worker = Task.Run(() => ProcessQueueAsync(_stopSource.Token));
                 Volatile.Write(ref _started, 1);
-                _logger.Info(string.Format(CultureInfo.InvariantCulture, "DATABASE recorder started | QueueCapacity={0} | BatchSize={1} | Retries={2}", _options.QueueCapacity, _options.BatchSize, _options.RetryCount));
+                _logger.Info($"记录器启动，容量 {_options.QueueCapacity}，批量 {_options.BatchSize}");
             }
             finally
             {
@@ -330,53 +324,34 @@ namespace InduLink.Storage
                     batch.AddRange(next);
                 }
 
-                await WriteWithRetryAsync(batch.ToArray(), cancellationToken).ConfigureAwait(false);
+                await WriteBatchAsync(batch.ToArray(), cancellationToken).ConfigureAwait(false);
             }
         }
 
-        private async Task WriteWithRetryAsync(IReadOnlyCollection<InduLinkDataRecord> records, CancellationToken cancellationToken)
+        private async Task WriteBatchAsync(
+            IReadOnlyCollection<InduLinkDataRecord> records, CancellationToken token)
         {
-            for (var attempt = 0; ; attempt++)
+            try
             {
-                try
-                {
-                    var stopwatch = Stopwatch.StartNew();
-                    await _store.WriteAsync(records, cancellationToken).ConfigureAwait(false);
-                    Interlocked.Add(ref _writtenRecordCount, records.Count);
-                    Interlocked.Exchange(ref _lastSuccessfulWriteUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
-                    Volatile.Write(ref _lastError, null);
-                    if (_logger.IsTraceEnabled)
-                        _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch written | Records={0} | Attempt={1} | Elapsed={2}ms", records.Count, attempt + 1, stopwatch.ElapsedMilliseconds));
-                    return;
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // 驱动取消时可能已经提交。保留未确认计数，避免重放整批产生重复记录。
-                    Interlocked.Increment(ref _writeFailureCount);
-                    Interlocked.Add(ref _unconfirmed_record_count, records.Count);
-                    Volatile.Write(ref _lastError, ex.Message);
-                    _logger.Error("存储驱动取消写入，本批提交结果未知，请核对记录。", ex);
-                    return;
-                }
-                catch (Exception ex) when (!(ex is OperationCanceledException) && attempt < _options.RetryCount)
-                {
-                    Interlocked.Increment(ref _writeFailureCount);
-                    Volatile.Write(ref _lastError, ex.Message);
-                    _logger.Warn(string.Format(CultureInfo.InvariantCulture, "数据库写入失败，准备第 {0} 次重试：{1}", attempt + 1, ex.Message));
-
-                    // 重试间隔逐次增加，避免数据库刚恢复时大量客户端同时立即重试形成冲击。
-                    await Task.Delay(TimeSpan.FromMilliseconds(250 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!(ex is OperationCanceledException))
-                {
-                    // 达到重试上限后放弃本批。这里不能让异常结束消费者，否则后续数据库恢复也无法继续记录。
-                    _logger.Error("数据库写入失败，本批数据已放弃。", ex);
-                    Interlocked.Increment(ref _writeFailureCount);
-                    Interlocked.Add(ref _droppedRecordCount, records.Count);
-                    Volatile.Write(ref _lastError, ex.Message);
-                    return;
-                }
+                await _store.WriteAsync(records, token).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // 此通道没有业务唯一编号，驱动抛错后不能假设事务未提交。
+                Interlocked.Increment(ref _writeFailureCount);
+                Interlocked.Add(ref _unconfirmed_record_count, records.Count);
+                Volatile.Write(ref _lastError, ex.Message);
+                _logger.Error("存储写入结果未确认，本批不会自动重试。", ex);
+                return;
+            }
+
+            Interlocked.Add(ref _writtenRecordCount, records.Count);
+            Interlocked.Exchange(ref _lastSuccessfulWriteUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+            Volatile.Write(ref _lastError, null);
         }
     }
 }

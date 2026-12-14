@@ -168,7 +168,7 @@ namespace InduLink.Tests
             var failureSync = new object();
             using (var recorder = new BufferedInduLinkDataRecorder(
                 new LifecycleStore(),
-                new BufferedDataRecorderOptions { BatchSize = 10, QueueCapacity = 32, RetryCount = 0 }))
+                new BufferedDataRecorderOptions { BatchSize = 10, QueueCapacity = 32 }))
             {
                 await recorder.StartAsync(CancellationToken.None);
                 var producers = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>

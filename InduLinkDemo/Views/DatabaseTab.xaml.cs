@@ -124,7 +124,6 @@ namespace InduLinkDemo.Views
                     {
                         BatchSize = 100,
                         QueueCapacity = 1000,
-                        RetryCount = 2,
                     },
                     _ctx.SdkLogger);
 

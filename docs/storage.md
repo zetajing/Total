@@ -44,7 +44,7 @@ SQL Server 和 MySQL 都实现 `IInduLinkHistoryStore`；`IInduLinkDataStore` �
 1. `TryRecord` 只做非阻塞入队，不在 PLC 回调线程等待数据库。
 2. `StopAsync` 停止接收新数据并排空已接受队列。
 3. 记录器拥有传入的存储实例，`Dispose` 会同时释放它；停止后不要继续使用该实例。
-4. 队列有界、写入可重试；数据库不可用时优先保护设备通信，并记录丢弃计数。
+4. 内存队列无业务编号，写入异常只计入 UnconfirmedRecordCount。需要重试时使用 ProductionOutbox。
 
 分页查询保证 `TotalCount` 与当前页来自同一一致读取；后台持续写入时不会把两个时点的结果拼在一个 `HistoryPageResult` 中。
 
@@ -76,7 +76,6 @@ using (var recorder = new BufferedInduLinkDataRecorder(
     {
         BatchSize = 100,
         QueueCapacity = 1000,
-        RetryCount = 2,
     }))
 {
     await recorder.StartAsync(CancellationToken.None);
@@ -149,7 +148,6 @@ using (var recorder = new BufferedInduLinkDataRecorder(
     {
         BatchSize = 100,
         QueueCapacity = 1000,
-        RetryCount = 2,
     }))
 {
     await recorder.StartAsync(CancellationToken.None);
@@ -183,3 +181,27 @@ using (var queryStore = new MySqlInduLinkDataStore(options))
 ## 现场边界
 
 历史库是旁路记录，不是实时控制链路；数据库连接失败不应阻塞 PLC 读写。SQL Server/MySQL 的真实服务器建表、事务回滚、时区往返和取消行为需要在目标环境单独做集成验证，默认离线测试不能替代现场验收。
+
+## 生产记录本地待发队列
+
+升级时删除 BufferedDataRecorderOptions.RetryCount。没有业务编号的内存记录器每批只写一次，
+驱动异常增加 UnconfirmedRecordCount，队列满才按丢弃统计。请监视这两个计数。
+
+需要跨重启补传时，在业务工作线程中使用 ProductionOutbox。
+每个业务接收端使用独立且稳定的本地目录。入队会同步刷盘，避免在 PLC 轮询线程中调用。
+
+~~~csharp
+// event_id 必须由业务分配并在重试时保持不变，不能在重启后重新生成。
+var queue = new ProductionOutbox(directory);
+queue.Enqueue(event_id, records);
+await queue.DeliverPendingAsync(sink, token);
+~~~
+
+业务实现 IProductionSink.SaveOnceAsync。接收端在同一事务中保存唯一业务编号与数据，
+重复编号须核对内容，确认已提交才成功返回。只有确认后才删除本地文件。
+编号为空会拒绝入队。待发期间同编号同内容合并，不同内容拒绝覆盖。
+派送按目录枚举，无顺序保证。调用方在启动或网络恢复时主动派送，失败中止并保留文件，
+下次派送仍用原编号。重复调用不会绕过接收端去重要求。
+
+每个目录同时只允许一个派送者。目录内为明文 JSON，请限制访问权限并监视磁盘空间。
+文件损坏或磁盘写满需报警并人工处理。入队失败时不要向上游确认已持久化。
