@@ -27,6 +27,8 @@ namespace InduLink.Tests
             "ads", "mitsubishi-mc", "modbus-rtu", "modbus-tcp", "mqtt", "opc-ua", "redis", "siemens-s7",
         };
 
+        [TestCase(typeof(MqttClient))]
+        [TestCase(typeof(InduLink.Web.Http.HttpApiClient))]
         [TestCase(typeof(InduLinkClientBase))]
         [TestCase(typeof(InduLink.Transport.TcpTransportClient))]
         [TestCase(typeof(SiemensS7Client))]
@@ -35,7 +37,19 @@ namespace InduLink.Tests
             // 防止基础通信重新引入配置文件、设备宿主和密钥管理。
             var dependencies = module.Assembly.GetReferencedAssemblies();
             foreach (var dependency in dependencies)
+            {
                 Assert.AreNotEqual("InduLink.Runtime", dependency.Name);
+                Assert.AreNotEqual("InduLink.Gateway", dependency.Name);
+            }
+        }
+
+        [Test]
+        public void CheckGatewayPackaging()
+        {
+            // 保留原命名空间，单独装配点表桥接组件。
+            var assembly = typeof(InduLink.Web.Gateway.InduLinkWebGateway).Assembly;
+            Assert.AreEqual("InduLink.Gateway", assembly.GetName().Name);
+            Assert.AreSame(assembly, typeof(MqttTagGatewayBridge).Assembly);
         }
 
         [Test]

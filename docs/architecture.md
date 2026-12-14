@@ -10,7 +10,10 @@
 - 原始 TCP 收发引用 `InduLink.Transport`。使用 SocketBridgeClient 或
   TcpSocketServerHost 时引用 `InduLink.Protocols.Socket`。
 - 升级需重新编译应用并部署新依赖。公共命名空间保持原样。手工引用 DLL 时补上
-  `InduLink.Core`，需要宿主的应用显式引用 Runtime。MQTT 的点表网关仍依赖 Runtime。
+  `InduLink.Core`，需要宿主的应用显式引用 Runtime。普通 MQTT 和 Web 客户端无需引用 Runtime。
+- 使用 `MqttTagGatewayBridge` 或 `InduLinkWebGateway` 时，引用 `InduLink.Gateway` 并重新编译。
+  两个网关保留原命名空间。聚合入口已引入网关，手工部署 DLL 时须同步部署 Web、MQTT、
+  Runtime 及各自的依赖。
 - 需要历史数据：业务层依赖 `IInduLinkHistoryStore`，数据库选择只放在创建入口。
 
 SDK 类库当前目标框架为 `net8.0`，WPF/WinForms 应用目标框架为 `net8.0-windows`，Snap7Server 为 x86 的 `net8.0` 控制台项目。快捷扩展、Tag 和轮询位于 `InduLink.Runtime`；配置位于 `InduLink.Runtime.Configuration`；存储公共类型位于 `InduLink.Storage`。
@@ -27,7 +30,8 @@ SDK 类库当前目标框架为 `net8.0`，WPF/WinForms 应用目标框架为 `n
 | `InduLink.Protocols.Common` | 寄存器、文本编解码等协议共享实现 |
 | `InduLink.Protocols.*` | 各协议的 Options、地址解析、连接和读写实现 |
 | `InduLink.Mes.Http` | 开放式 MES HTTP JSON 发送和接收 |
-| `InduLink.Web` | HTTP/HTTPS、工业 WebAPI、WebSocket 客户端/服务端 |
+| `InduLink.Web` | HTTP/HTTPS、WebSocket 客户端/服务端 |
+| `InduLink.Gateway` | 工业 WebAPI 与 MQTT 点表桥接 |
 | `InduLink.FileTransfer.Ftp` | FTP/FTPS 文件客户端 |
 | `InduLink.Storage` | 历史存储契约、SQL Server、缓冲记录器和 CSV |
 | `InduLink.Storage.MySql` | MySQL 8.0+ 历史存储提供程序 |

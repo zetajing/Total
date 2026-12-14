@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
-    <ProjectReference Include="..\InduLink.Runtime\InduLink.Runtime.csproj" />
+    <InternalsVisibleTo Include="InduLink.Gateway" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

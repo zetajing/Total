@@ -20,7 +20,8 @@
 | MQTT | `InduLink.Protocols.Mqtt` |
 | Redis Key/Value | `InduLink.Protocols.Redis` |
 | 开放式 MES HTTP JSON | `InduLink.Mes.Http` |
-| HTTP/HTTPS、WebAPI、WebSocket | `InduLink.Web` |
+| HTTP/HTTPS、WebSocket | `InduLink.Web` |
+| WebAPI 点表网关、MQTT 点表桥接 | `InduLink.Gateway` |
 | FTP/FTPS | `InduLink.FileTransfer.Ftp` |
 | SQL Server 历史存储、缓冲记录、CSV | `InduLink.Storage` |
 | MySQL 8.0+ 历史存储 | `InduLink.Storage.MySql` |

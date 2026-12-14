@@ -23,5 +23,6 @@
     <ProjectReference Include="..\InduLink.Storage\InduLink.Storage.csproj" />
     <ProjectReference Include="..\InduLink.Storage.MySql\InduLink.Storage.MySql.csproj" />
     <ProjectReference Include="..\InduLink.Protocols.Socket\InduLink.Protocols.Socket.csproj" />
+    <ProjectReference Include="..\InduLink.Gateway\InduLink.Gateway.csproj" />
   </ItemGroup>
 </Project>
