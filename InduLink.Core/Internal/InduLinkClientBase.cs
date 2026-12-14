@@ -13,7 +13,7 @@ namespace InduLink.Runtime
     /// <summary>工业客户端公共基类，统一处理操作串行化、超时、健康状态和轮询订阅。</summary>
     public abstract partial class InduLinkClientBase : IInduLinkClient, IProtocolCapabilityProvider, IInduLinkDiagnosticsProvider, IAsyncDisposable
     {
-        private readonly SemaphoreSlim _operationLock = new SemaphoreSlim(1, 1);
+        private readonly OperationExecutor _operations;
         private readonly IPollingScheduler _pollingScheduler;
         private readonly IInduLinkLogger _logger;
         private readonly ClientDiagnostics _diagnostics = new();
@@ -26,6 +26,7 @@ namespace InduLink.Runtime
             Kind = kind;
             _pollingScheduler = pollingScheduler ?? throw new ArgumentNullException(nameof(pollingScheduler));
             _logger = logger ?? NullInduLinkLogger.Instance;
+            _operations = new OperationExecutor(_logger, DeviceId, Kind);
             if (operationTimeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(operationTimeoutMilliseconds));
             _defaultOperationTimeout = TimeSpan.FromMilliseconds(operationTimeoutMilliseconds);
         }
@@ -48,7 +49,7 @@ namespace InduLink.Runtime
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             var stopwatch = Stopwatch.StartNew();
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 ThrowIfDisposed();
@@ -65,13 +66,13 @@ namespace InduLink.Runtime
             }
             finally
             {
-                _operationLock.Release();
+                _operations.Release();
             }
         }
 
         public async Task DisconnectAsync(CancellationToken cancellationToken)
         {
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 ThrowIfDisposed();
@@ -80,7 +81,7 @@ namespace InduLink.Runtime
             }
             finally
             {
-                _operationLock.Release();
+                _operations.Release();
             }
         }
 
@@ -113,7 +114,7 @@ namespace InduLink.Runtime
         protected async Task<TResult> ExecuteExclusiveAsync<TResult>(Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         {
             if (operation == null) throw new ArgumentNullException(nameof(operation));
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 ThrowIfDisposed();
@@ -128,7 +129,7 @@ namespace InduLink.Runtime
             }
             finally
             {
-                _operationLock.Release();
+                _operations.Release();
             }
         }
 

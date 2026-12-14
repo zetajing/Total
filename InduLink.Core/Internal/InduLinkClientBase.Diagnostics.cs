@@ -68,7 +68,7 @@ namespace InduLink.Runtime
 
         public InduLinkDiagnosticSnapshot GetDiagnosticSnapshot()
         {
-            return _diagnostics.GetSnapshot(DeviceId, Kind, Volatile.Read(ref _waiting_operations));
+            return _diagnostics.GetSnapshot(DeviceId, Kind, _operations.WaitingCount);
         }
 
         protected void RecordSerialPortOpenFailure() => _diagnostics.RecordSerialPortOpenFailure();
@@ -115,69 +115,6 @@ namespace InduLink.Runtime
             var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             if (timeout.HasValue) source.CancelAfter(timeout.Value);
             return source;
-        }
-
-        // Task.WaitAsync 的快路径不分配 TaskCompletionSource/WhenAny，而本方法在每个未同步完成的
-        // 读写操作上都会被调用。取消时它抛 TaskCanceledException（OperationCanceledException 子类），
-        // 调用方的 catch 分支和取消判定语义保持不变。
-        private static async Task<T> AwaitWithCancellation<T>(Task<T> task, CancellationToken cancellationToken)
-        {
-            if (task == null) throw new ArgumentNullException(nameof(task));
-            if (task.IsCompleted) return await task.ConfigureAwait(false);
-            return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        private static async Task AwaitWithCancellation(Task task, CancellationToken cancellationToken)
-        {
-            if (task == null) throw new ArgumentNullException(nameof(task));
-            if (task.IsCompleted)
-            {
-                await task.ConfigureAwait(false);
-                return;
-            }
-
-            await task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        private bool RetainOperationLockUntilCoreCompletes(Task coreTask, string operationName)
-        {
-            if (coreTask == null)
-                return false;
-
-            coreTask.ContinueWith(
-                completed =>
-                {
-                    try
-                    {
-                        if (completed.IsFaulted)
-                        {
-                            var aggregate = completed.Exception;
-                            var flattened = aggregate == null ? null : aggregate.Flatten();
-                            Exception error = flattened;
-                            if (flattened != null && flattened.InnerExceptions.Count == 1)
-                                error = flattened.InnerExceptions[0];
-
-                            _logger.Error(
-                                string.Format(
-                                    "Late {0} core task failed after its caller stopped waiting | Device={1} | Protocol={2}",
-                                    operationName,
-                                    DeviceId,
-                                    Kind),
-                                error);
-                        }
-                    }
-                    finally
-                    {
-                        // Ownership of the semaphore was transferred by the timed-out or
-                        // cancelled caller. Do not admit a new transport operation until the
-                        // non-cooperative core task has actually stopped touching the connection.
-                        _operationLock.Release();
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-            return true;
         }
 
         private static DataValue BadValue(ReadRequest request, string message)
@@ -240,7 +177,7 @@ namespace InduLink.Runtime
                 _pollingScheduler.Dispose();
             }
 
-            if (!await _operationLock.WaitAsync(disposeTimeout).ConfigureAwait(false))
+            if (!await _operations.WaitAsync(disposeTimeout).ConfigureAwait(false))
             {
                 _logger.Error(
                     string.Format("Client disposal deferred because an operation did not release the connection lock | Device={0} | Protocol={1}", DeviceId, Kind),
@@ -256,7 +193,7 @@ namespace InduLink.Runtime
             }
             finally
             {
-                _operationLock.Release();
+                _operations.Release();
             }
         }
 
@@ -264,7 +201,7 @@ namespace InduLink.Runtime
         {
             try
             {
-                await _operationLock.WaitAsync().ConfigureAwait(false);
+                await _operations.WaitAsync().ConfigureAwait(false);
                 try
                 {
                     DisposeCore();
@@ -272,7 +209,7 @@ namespace InduLink.Runtime
                 }
                 finally
                 {
-                    _operationLock.Release();
+                    _operations.Release();
                 }
             }
             catch (Exception ex)

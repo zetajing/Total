@@ -12,7 +12,6 @@ namespace InduLink.Runtime
     /// <summary>统一执行单点和批量读写，并维护超时、锁和诊断状态。</summary>
     public abstract partial class InduLinkClientBase
     {
-        private int _waiting_operations;
         private const string QUEUE_TIMEOUT = "Operation expired in queue before dispatch.";
         private const string UNKNOWN_WRITE =
             "Industrial write outcome is unknown; the write was not replayed.";
@@ -56,7 +55,7 @@ namespace InduLink.Runtime
                 ThrowIfDisposed();
                 using var source = CreateOperationCancellation(timeout, token);
                 pending = read(request, source.Token);
-                var result = await AwaitWithCancellation(pending, source.Token).ConfigureAwait(false);
+                var result = await pending.WaitAsync(source.Token).ConfigureAwait(false);
                 record(result, elapsed.ElapsedMilliseconds);
                 return result;
             }
@@ -64,7 +63,7 @@ namespace InduLink.Runtime
             {
                 bool is_cancelled = token.IsCancellationRequested;
                 if (!is_cancelled) HandleOperationTimeoutSafely();
-                can_release = !RetainOperationLockUntilCoreCompletes(pending, name);
+                can_release = false;
                 if (is_cancelled) throw;
                 var error = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
                 RecordFailure(error, true, elapsed.ElapsedMilliseconds);
@@ -77,24 +76,16 @@ namespace InduLink.Runtime
             }
             finally
             {
-                if (can_release) _operationLock.Release();
+                if (can_release) _operations.Release();
+                else _operations.ReleaseAfterCancellation(pending, name);
             }
         }
 
         private async ValueTask<TimeSpan> AcquireOperationAsync(
             Stopwatch elapsed, TimeSpan budget, CancellationToken token)
         {
-            TimeSpan remaining;
-            Interlocked.Increment(ref _waiting_operations);
-            try
-            {
-                remaining = await OperationExecutor.AcquireAsync(
-                    _operationLock, elapsed, budget, token).ConfigureAwait(false);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _waiting_operations);
-            }
+            var remaining = await _operations.AcquireAsync(elapsed, budget, token)
+                .ConfigureAwait(false);
             if (remaining == TimeSpan.Zero)
             {
                 // 排队过期不应关闭另一个请求仍在使用的连接。
@@ -140,13 +131,13 @@ namespace InduLink.Runtime
                 ThrowIfDisposed();
                 using var source = CreateOperationCancellation(timeout, token);
                 pending = write(request, source.Token);
-                await AwaitWithCancellation(pending, source.Token).ConfigureAwait(false);
+                await pending.WaitAsync(source.Token).ConfigureAwait(false);
                 RecordSuccess(elapsed.ElapsedMilliseconds);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 HandleOperationTimeoutSafely();
-                can_release = !RetainOperationLockUntilCoreCompletes(pending, name);
+                can_release = false;
                 var cause = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
                 var error = new InduLinkWriteUncertainException(UNKNOWN_WRITE, cause);
                 RecordFailure(error, true, elapsed.ElapsedMilliseconds);
@@ -154,7 +145,8 @@ namespace InduLink.Runtime
             }
             catch (Exception error)
             {
-                can_release = ShouldReleaseWriteLock(pending, error, token, name);
+                if (error is OperationCanceledException && token.IsCancellationRequested)
+                    can_release = false;
                 var reported = GetReportedWriteException(pending, error, UNKNOWN_WRITE);
                 RecordFailure(reported, IsConnectionFailure(reported), elapsed.ElapsedMilliseconds);
                 if (ReferenceEquals(error, reported)) throw;
@@ -162,21 +154,9 @@ namespace InduLink.Runtime
             }
             finally
             {
-                if (can_release) _operationLock.Release();
+                if (can_release) _operations.Release();
+                else _operations.ReleaseAfterCancellation(pending, name);
             }
-        }
-
-        private bool ShouldReleaseWriteLock(
-            Task coreTask,
-            Exception exception,
-            CancellationToken cancellationToken,
-            string operationName)
-        {
-            var cancelled = exception as OperationCanceledException;
-            var retainLock = cancelled != null &&
-                cancellationToken.IsCancellationRequested &&
-                RetainOperationLockUntilCoreCompletes(coreTask, operationName);
-            return !retainLock;
         }
 
         private static Exception GetReportedWriteException(Task coreTask, Exception exception, string uncertainMessage)
