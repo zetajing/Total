@@ -372,6 +372,43 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task LimitReconnectsAndCancelWaitingDevicesOnStop()
+        {
+            const string FIRST = "first";
+            const string SECOND = "second";
+            const int CHECK_INTERVALS = 5;
+            var directory = CreatePointDirectory();
+            try
+            {
+                var first = new LifecycleClient(FIRST);
+                var second = new LifecycleClient(SECOND);
+                var config = Config(Device(FIRST), Device(SECOND));
+                var options = new InduLinkDeviceHostOptions { MaxConcurrentReconnects = 1 };
+                using var host = new InduLinkDeviceHost(config, directory,
+                    device => device.Name == FIRST ? first : second, options: options);
+                await host.StartAsync();
+
+                // 同时断线并阻塞驱动，让另一台设备必须排队。
+                first.BlockConnect = second.BlockConnect = true;
+                await first.DisconnectAsync(CancellationToken.None);
+                await second.DisconnectAsync(CancellationToken.None);
+                var interval = config.Devices[0].Runtime.ReconnectDelayMilliseconds;
+                await Task.Delay(interval * CHECK_INTERVALS);
+                Assert.That(first.BlockedCalls + second.BlockedCalls, Is.EqualTo(1));
+                await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.That(first.BlockedCalls + second.BlockedCalls, Is.EqualTo(1));
+
+                first.BlockConnect = second.BlockConnect = false;
+                await host.StartAsync();
+                Assert.That(first.IsConnected && second.IsConnected, Is.True);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
         public async Task CheckRepeatedHostLifecycle()
         {
             const string DEVICE = "device";
@@ -558,6 +595,8 @@ namespace InduLink.Tests
             public string DeviceId { get; private set; }
             public ProtocolKind Kind { get { return ProtocolKind.ModbusTcp; } }
             public bool IsConnected { get; private set; }
+            private int _blocked_calls;
+            public int BlockedCalls => Volatile.Read(ref _blocked_calls);
             public bool BlockConnect { get; set; }
             public bool Disposed { get; private set; }
             public int UnsubscribeFailuresRemaining { get; set; }
@@ -568,7 +607,11 @@ namespace InduLink.Tests
             public async Task ConnectAsync(CancellationToken cancellationToken)
             {
                 ConnectEntered.TrySetResult(true);
-                if (BlockConnect) await Task.Delay(Timeout.Infinite, cancellationToken);
+                if (BlockConnect)
+                {
+                    Interlocked.Increment(ref _blocked_calls);
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 IsConnected = true;
             }

@@ -11,6 +11,11 @@ namespace InduLink.Runtime
 {
     public sealed class InduLinkDeviceHostOptions
     {
+        private const int DEFAULT_RECONNECT_LIMIT = 4;
+
+        /// <summary>同一宿主同时恢复连接和订阅的设备上限，避免网络恢复时集中请求。</summary>
+        public int MaxConcurrentReconnects { get; set; } = DEFAULT_RECONNECT_LIMIT;
+
         /// <summary>一次主机停止或释放调用的总等待预算；未退出任务继续受跟踪。</summary>
         public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(10);
     }
@@ -25,6 +30,7 @@ namespace InduLink.Runtime
         private Task _stop_task = Task.CompletedTask;
         private int _disposed;
         private readonly TimeSpan _shutdownTimeout;
+        private readonly SemaphoreSlim _reconnect_slots;
         private Task _disposeTask;
 
         /// <summary>使用已解析配置创建设备主机，clientFactory 可用于自定义协议客户端或测试。</summary>
@@ -40,7 +46,11 @@ namespace InduLink.Runtime
             if (clientFactory == null) throw new ArgumentNullException(nameof(clientFactory));
 
             _logger = logger ?? NullInduLinkLogger.Instance;
-            _shutdownTimeout = (options ?? new InduLinkDeviceHostOptions()).ShutdownTimeout;
+            options ??= new InduLinkDeviceHostOptions();
+            var limit = options.MaxConcurrentReconnects;
+            if (limit <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentReconnects));
+            _shutdownTimeout = options.ShutdownTimeout;
             if (_shutdownTimeout <= TimeSpan.Zero || _shutdownTimeout.TotalMilliseconds > int.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(options), "ShutdownTimeout must be positive and fit the cancellation timer.");
             if (config.Devices == null)
@@ -48,6 +58,7 @@ namespace InduLink.Runtime
                 throw new InvalidOperationException("Device configuration collection cannot be null.");
             }
 
+            _reconnect_slots = new SemaphoreSlim(limit, limit);
             try
             {
                 foreach (var deviceConfig in config.Devices)
@@ -88,7 +99,8 @@ namespace InduLink.Runtime
                             RaiseStateChanged,
                             RaiseValuesReceived,
                             _logger,
-                            _shutdownTimeout);
+                            _shutdownTimeout,
+                            _reconnect_slots);
                         _devices.Add(deviceConfig.Name, hostedDevice);
                         configuredClient = null;
                     }
@@ -102,6 +114,7 @@ namespace InduLink.Runtime
             {
                 foreach (var device in _devices.Values) device.Dispose();
                 _devices.Clear();
+                _reconnect_slots.Dispose();
                 throw;
             }
         }
@@ -141,6 +154,7 @@ namespace InduLink.Runtime
                 }
                 catch
                 {
+                    PauseReconnects();
                     var rollbackFailed = false;
                     foreach (var device in _devices.Values)
                     {
@@ -162,8 +176,15 @@ namespace InduLink.Runtime
             }
         }
 
+        private void PauseReconnects()
+        {
+            // 先停止所有设备获取名额，避免某台先退出时把名额交给尚未收到取消的设备。
+            foreach (var device in _devices.Values) device.PauseReconnect();
+        }
+
         private async Task StopDevicesAsync()
         {
+            PauseReconnects();
             var tasks = new List<Task>();
             foreach (var device in _devices.Values)
                 tasks.Add(device.StopAsync(CancellationToken.None));
@@ -253,6 +274,7 @@ namespace InduLink.Runtime
             await _lifecycleGate.WaitAsync().ConfigureAwait(false);
             try
             {
+                PauseReconnects();
                 // 每台设备独立清理；总等待预算结束后，这些任务仍会继续完成释放。
                 var tasks = new List<Task>();
                 foreach (var device in _devices.Values)
@@ -264,6 +286,7 @@ namespace InduLink.Runtime
             finally
             {
                 _lifecycleGate.Release();
+                _reconnect_slots.Dispose();
                 _lifecycleGate.Dispose();
             }
         }

@@ -25,6 +25,8 @@ namespace InduLink.Runtime
         private int _disposed;
         private readonly object _stopSync = new object();
         private readonly TimeSpan _shutdownTimeout;
+        private volatile bool _is_reconnect_paused;
+        private readonly SemaphoreSlim _reconnect_slots;
         private Task _stopTask;
         private Task _disposeTask;
 
@@ -34,7 +36,8 @@ namespace InduLink.Runtime
             Action<InduLinkDeviceStateChangedEventArgs> stateChanged,
             Action<InduLinkDeviceValuesEventArgs> valuesReceived,
             IInduLinkLogger logger,
-            TimeSpan shutdownTimeout)
+            TimeSpan shutdownTimeout,
+            SemaphoreSlim reconnect_slots)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             Device = device ?? throw new ArgumentNullException(nameof(device));
@@ -42,6 +45,7 @@ namespace InduLink.Runtime
             _valuesReceived = valuesReceived ?? throw new ArgumentNullException(nameof(valuesReceived));
             _logger = logger ?? NullInduLinkLogger.Instance;
             _shutdownTimeout = shutdownTimeout;
+            _reconnect_slots = reconnect_slots;
             if (device.Client is IHostedReconnectClient managed)
                 managed.UseHostReconnect();
         }
@@ -125,6 +129,7 @@ namespace InduLink.Runtime
                 return;
             }
 
+            _is_reconnect_paused = false;
             var runCancellation = new CancellationTokenSource();
             _runCancellation = runCancellation;
             try
@@ -253,6 +258,28 @@ namespace InduLink.Runtime
             }
         }
 
+        internal void PauseReconnect()
+        {
+            _is_reconnect_paused = true;
+        }
+
+        private async Task ReconnectAsync(CancellationToken token)
+        {
+            // 等待名额时不持有设备生命周期锁，停止宿主可以直接取消排队。
+            await _reconnect_slots.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (_is_reconnect_paused) return;
+                Interlocked.Increment(ref _reconnect_attempts);
+                await ConnectAndSubscribeAsync(true, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _reconnect_slots.Release();
+            }
+        }
+
         private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
         {
             var delay = TimeSpan.FromMilliseconds(_config.Runtime.ReconnectDelayMilliseconds);
@@ -265,7 +292,7 @@ namespace InduLink.Runtime
                         Health.Status == ConnectionStatus.Faulted ||
                         string.IsNullOrWhiteSpace(_subscriptionId))
                     {
-                        await ConnectAndSubscribeAsync(true, cancellationToken).ConfigureAwait(false);
+                        await ReconnectAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -294,7 +321,6 @@ namespace InduLink.Runtime
             {
                 if (reconnecting)
                 {
-                    Interlocked.Increment(ref _reconnect_attempts);
                     await StopSubscriptionAsync(cancellationToken).ConfigureAwait(false);
                     if (Device.Client.IsConnected)
                     {

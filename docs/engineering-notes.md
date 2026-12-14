@@ -65,6 +65,9 @@
 ### S7、ADS、Modbus TCP 第一轮收敛（2026-09-05）
 
 - S7：`ReadDbStringAsync`、各 `ReadDbClassAsync` 重载和 `WriteDbClassAsync` 使用 `OperationTimeoutMilliseconds`，超时预算覆盖该次操作及其内部重连；读取超时抛 `InduLinkTimeoutException`。写入仍遵循原有默认不重放及结果不确定语义。
+- 多设备重连：每个宿主通过 InduLinkDeviceHostOptions.MaxConcurrentReconnects 限制并发，
+  默认 4，必须大于零。恢复订阅占用同一个名额。首次启动和其他宿主不受此限制。
+  长时间无响应的驱动会持续占用名额，请结合设备超时和现场并发能力设置。
 - ADS：保持 Beckhoff.TwinCAT.Ads 7.0.317。旧客户端连接事件、通知和释放不应改变新客户端状态；发生连接丢失后，仅有底层 Connected 事件不足以恢复 SDK 可用状态，需要重新执行 `ConnectAsync` 的连接及订阅安装流程。DeviceHost 可通过既有重连循环执行；直接客户端由调用方安排重连。恢复期间 IsConnected 为 false。任一原生订阅恢复失败会撤销本轮通知并使连接失败，保留逻辑订阅供下次重试。若 PLC 符号已永久删除，需取消对应订阅或修正配置后再连接。订阅恢复的实机结果仍需单独验收。
 - Modbus TCP：NModbus 异步 I/O 不接收取消令牌，SDK 在在途事务取消时关闭该事务的 socket，使底层等待结束，允许后续断开/重连；清理时先关闭 socket，再释放主站对象。取消与响应完成同时发生时，先等待取消回调退出再返回，避免返回成功后仍由该次取消关闭健康连接。RTU 行为未改动。
 - 公共写入入口：进入底层写入后的取消保守报告 `InduLinkWriteUncertainException`，包括批量写入；在排队/开始前取消仍是 `OperationCanceledException`。结果不确定不能作为自动重放写入的依据。这是调用方需要注意的异常行为变更。
