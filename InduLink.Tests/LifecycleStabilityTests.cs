@@ -506,6 +506,41 @@ namespace InduLink.Tests
             }
         }
 
+        [Test]
+        public async Task CheckBoundedStreamUnderBurst()
+        {
+            const int CAPACITY = 64;
+            const int BATCH_COUNT = 100_000;
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(STREAM_DEVICE);
+                var config = Config(Device(STREAM_DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                var device = host.Get(STREAM_DEVICE);
+                using var stream = device.OpenValueStream(CAPACITY);
+                await host.StartAsync();
+                var sample = GoodValue();
+                // 刻意不消费，验证满载时只保留固定数量的批次。
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < BATCH_COUNT; i++)
+                    client.Publish(sample);
+                var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                elapsed.Stop();
+                TestContext.WriteLine($"batches={BATCH_COUNT}, ms={elapsed.Elapsed.TotalMilliseconds:F2}, " +
+                    $"allocated={allocated} bytes");
+                var snapshot = device.GetMonitoringSnapshot();
+                Assert.AreEqual(BATCH_COUNT, snapshot.ReceivedBatches);
+                Assert.AreEqual(CAPACITY, stream.PendingBatches);
+                Assert.AreEqual(BATCH_COUNT - CAPACITY, snapshot.DroppedBatches);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         private sealed class LifecycleClient : IInduLinkClient, IHostedReconnectClient
         {
             private EventHandler<SubscriptionEvent> _handler;

@@ -21,7 +21,7 @@ namespace InduLink.Simulation
         private readonly Dictionary<string, ModbusAddress> _addresses = new Dictionary<string, ModbusAddress>(StringComparer.OrdinalIgnoreCase);
         private readonly MemoryStore _store;
         private TcpListener _listener;
-        private IModbusSlaveNetwork _network;
+        private IModbusTcpSlaveNetwork _network;
         private CancellationTokenSource _listenCancellation;
         private Task _listenTask = Task.CompletedTask;
 
@@ -68,13 +68,31 @@ namespace InduLink.Simulation
 
         protected override async Task StopTransportAsync()
         {
-            _listenCancellation?.Cancel();
-            _listener?.Stop();
-            // 接收循环退出后再清理连接，防止刚接入的客户端漏过 Dispose。
-            try { await _listenTask.ConfigureAwait(false); }
-            catch (OperationCanceledException) when (_listenCancellation?.IsCancellationRequested == true) { }
-            catch (ObjectDisposedException) when (_listenCancellation?.IsCancellationRequested == true) { }
-            catch (SocketException) when (_listenCancellation?.IsCancellationRequested == true) { }
+            try
+            {
+                if (_listener != null && _network != null && !_listenTask.IsCompleted)
+                    await WaitForAcceptQueueAsync(_listener, _network).ConfigureAwait(false);
+            }
+            finally
+            {
+                // 即使读取监听队列状态发生异常，也必须关闭端口并释放驱动。
+                await CloseListenerAsync().ConfigureAwait(false);
+            }
+        }
+
+        private async Task CloseListenerAsync()
+        {
+            try
+            {
+                _listenCancellation?.Cancel();
+                _listener?.Stop();
+                await _listenTask.ConfigureAwait(false);
+            }
+            catch (Exception error) when (_listenCancellation?.IsCancellationRequested == true &&
+                error is OperationCanceledException or ObjectDisposedException or SocketException)
+            {
+                return;
+            }
             finally
             {
                 try { _network?.Dispose(); }
@@ -86,6 +104,23 @@ namespace InduLink.Simulation
                     _listenCancellation = null;
                     _listenTask = Task.CompletedTask;
                 }
+            }
+        }
+
+        private static async Task WaitForAcceptQueueAsync(
+            TcpListener listener, IModbusTcpSlaveNetwork network)
+        {
+            // 握手完成到驱动登记存在时间差，队列为空且已接入数量稳定后再停止。
+            const int POLL_MS = 2;
+            const int MAX_WAIT_MS = 50;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var count = network.Masters.Count;
+            while (timer.ElapsedMilliseconds < MAX_WAIT_MS)
+            {
+                await Task.Delay(POLL_MS).ConfigureAwait(false);
+                int current = network.Masters.Count;
+                if (count == current && !listener.Pending()) break;
+                count = current;
             }
         }
 
