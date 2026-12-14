@@ -192,7 +192,10 @@ namespace InduLink.Runtime
                     await reconnectTask.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
+                    when (runCancellation?.IsCancellationRequested == true)
                 {
+                    // 正常停止时仍要继续释放订阅和连接。
+                    _logger.Trace("Reconnect loop stopped: " + Device.DeviceName);
                 }
             }
 
@@ -316,59 +319,77 @@ namespace InduLink.Runtime
             }
         }
 
-        private async Task ConnectAndSubscribeAsync(bool reconnecting, CancellationToken cancellationToken)
+        private async Task ConnectAndSubscribeAsync(
+            bool reconnecting, CancellationToken cancellationToken)
         {
             await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                if (reconnecting)
-                {
-                    await StopSubscriptionAsync(cancellationToken).ConfigureAwait(false);
-                    if (Device.Client.IsConnected)
-                    {
-                        await Device.DisconnectAsync(cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                if (!Device.Client.IsConnected)
-                {
-                    RaiseStateChanged();
-                    await Device.ConnectAsync(cancellationToken).ConfigureAwait(false);
-                }
-
-                if (string.IsNullOrWhiteSpace(_subscriptionId))
-                {
-                    var request = new SubscriptionRequest(
-                        Device.DeviceName + ".devicehost",
-                        Device.Client.DeviceId,
-                        CreateReadRequests(),
-                        TimeSpan.FromMilliseconds(_config.Runtime.PollingIntervalMilliseconds),
-                        _config.Runtime.ReportOnChangeOnly);
-                    var samples = new DeviceSampleCache(Device.Client.Kind, Device.Tags.Tags);
-                    _samples = samples;
-                    _subscriptionId = await Device.Client.SubscribeAsync(
-                        request, (_, args) => OnSubscriptionReceived(samples, args),
-                        cancellationToken).ConfigureAwait(false);
-                }
-
+                await RestoreDeviceAsync(reconnecting, cancellationToken).ConfigureAwait(false);
                 _lastError = null;
                 RaiseStateChanged();
             }
             catch (OperationCanceledException)
             {
+                _samples = null;
                 throw;
             }
-            catch (Exception ex)
+            catch (Exception error)
             {
-                _lastError = ex.Message;
+                _lastError = error.Message;
                 _samples = null;
-                _logger.Error("Device connect failed: " + Device.DeviceName, ex);
+                _logger.Error("Device connect failed: " + Device.DeviceName, error);
                 RaiseStateChanged();
             }
             finally
             {
                 _lifecycleGate.Release();
             }
+        }
+
+        private async Task RestoreDeviceAsync(bool is_reconnecting, CancellationToken token)
+        {
+            _is_reconnecting = is_reconnecting;
+            _is_connecting = !is_reconnecting;
+            try
+            {
+                if (is_reconnecting)
+                {
+                    await StopSubscriptionAsync(token).ConfigureAwait(false);
+                    if (Device.Client.IsConnected)
+                        await Device.DisconnectAsync(token).ConfigureAwait(false);
+                }
+
+                if (!Device.Client.IsConnected)
+                {
+                    RaiseStateChanged();
+                    await Device.ConnectAsync(token).ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(_subscriptionId))
+                    await SubscribeDeviceAsync(token).ConfigureAwait(false);
+            }
+            finally
+            {
+                // 结果通知前先清除过渡状态，否则事件处理器会读取到上一阶段。
+                _is_connecting = false;
+                _is_reconnecting = false;
+            }
+        }
+
+        private async Task SubscribeDeviceAsync(CancellationToken token)
+        {
+            var request = new SubscriptionRequest(
+                Device.DeviceName + ".devicehost",
+                Device.Client.DeviceId,
+                CreateReadRequests(),
+                TimeSpan.FromMilliseconds(_config.Runtime.PollingIntervalMilliseconds),
+                _config.Runtime.ReportOnChangeOnly);
+            var samples = new DeviceSampleCache(Device.Client.Kind, Device.Tags.Tags);
+            _samples = samples;
+            _subscriptionId = await Device.Client.SubscribeAsync(
+                request, (_, args) => OnSubscriptionReceived(samples, args), token)
+                .ConfigureAwait(false);
         }
 
         private async Task StopSubscriptionAsync(CancellationToken cancellationToken)

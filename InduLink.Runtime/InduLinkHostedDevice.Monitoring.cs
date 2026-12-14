@@ -6,14 +6,47 @@ using InduLink.Diagnostics;
 
 namespace InduLink.Runtime;
 
+public enum DeviceRunState
+{
+    Stopped,
+    Connecting,
+    Online,
+    Degraded,
+    Reconnecting,
+    Offline,
+    Faulted
+}
+
 public sealed record DeviceMonitoringSnapshot(
     bool IsStarted, bool IsConnected, bool HasSubscription,
     long ReconnectAttempts, long ReceivedBatches, DateTimeOffset? LastReceivedUtc,
     int ActiveStreams, long DroppedBatches, string LastError,
-    HealthSnapshot Health, InduLinkDiagnosticSnapshot Communication);
+    HealthSnapshot Health, InduLinkDiagnosticSnapshot Communication)
+{
+    internal DeviceRunState? Transition { get; init; }
+
+    /// <summary>用于展示宿主运行状态。单点是否可用仍由 TryGetFresh 判断。</summary>
+    public DeviceRunState State
+    {
+        get
+        {
+            if (!IsStarted) return DeviceRunState.Stopped;
+            if (Transition.HasValue) return Transition.Value;
+            if (Health?.Status == ConnectionStatus.Faulted) return DeviceRunState.Faulted;
+            if (Health?.Status == ConnectionStatus.Connecting) return DeviceRunState.Connecting;
+            if (!IsConnected) return DeviceRunState.Offline;
+            if (!HasSubscription || !string.IsNullOrEmpty(LastError))
+                return DeviceRunState.Degraded;
+            return DeviceRunState.Online;
+        }
+    }
+}
 
 public sealed partial class InduLinkHostedDevice
 {
+    // 连接成功和订阅完成之间，驱动可能已经显示在线。
+    private volatile bool _is_connecting;
+    private volatile bool _is_reconnecting;
     private readonly object _stream_sync = new();
     private readonly List<DeviceValueStream> _streams = new();
     private long _reconnect_attempts;
@@ -52,7 +85,11 @@ public sealed partial class InduLinkHostedDevice
             IsStarted, client.IsConnected, !string.IsNullOrEmpty(Volatile.Read(ref _subscriptionId)),
             Interlocked.Read(ref _reconnect_attempts), Interlocked.Read(ref _received_batches),
             ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero),
-            count, dropped, LastError, Health, client.GetDiagnosticSnapshot());
+            count, dropped, LastError, Health, client.GetDiagnosticSnapshot())
+        {
+            Transition = _is_reconnecting ? DeviceRunState.Reconnecting
+                : _is_connecting ? DeviceRunState.Connecting : null
+        };
     }
 
     private void PublishToStreams(InduLinkDeviceValuesEventArgs batch)

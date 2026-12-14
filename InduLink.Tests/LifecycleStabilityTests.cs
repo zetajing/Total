@@ -338,6 +338,45 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task ReportDeviceStateDuringStartAndStop()
+        {
+            const string DEVICE = "status";
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(DEVICE);
+                using var host = new InduLinkDeviceHost(Config(Device(DEVICE)),
+                    directory, _ => client);
+                var device = host.Get(DEVICE);
+                var states = new System.Collections.Concurrent.ConcurrentQueue<DeviceRunState>();
+                host.DeviceStateChanged += (_, _) =>
+                    states.Enqueue(device.GetMonitoringSnapshot().State);
+                Assert.That(device.GetMonitoringSnapshot().State,
+                    Is.EqualTo(DeviceRunState.Stopped));
+                await host.StartAsync();
+                Assert.That(states, Does.Contain(DeviceRunState.Connecting));
+                var online = device.GetMonitoringSnapshot();
+                Assert.That(online.State, Is.EqualTo(DeviceRunState.Online));
+
+                // 驱动在线不代表宿主已建立订阅，也不代表点位有新样本。
+                var degraded = online with { HasSubscription = false };
+                var offline = online with { IsConnected = false };
+                var failure = new HealthSnapshot(ConnectionStatus.Faulted, null, 1, null);
+                var faulted = online with { Health = failure };
+                Assert.That(degraded.State, Is.EqualTo(DeviceRunState.Degraded));
+                Assert.That(offline.State, Is.EqualTo(DeviceRunState.Offline));
+                Assert.That(faulted.State, Is.EqualTo(DeviceRunState.Faulted));
+                await host.StopAsync();
+                Assert.That(device.GetMonitoringSnapshot().State,
+                    Is.EqualTo(DeviceRunState.Stopped));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
         public async Task CheckFreshnessAndSubscriberIsolation()
         {
             const string DEVICE = "device";
@@ -395,6 +434,9 @@ namespace InduLink.Tests
                 var interval = config.Devices[0].Runtime.ReconnectDelayMilliseconds;
                 await Task.Delay(interval * CHECK_INTERVALS);
                 Assert.That(first.BlockedCalls + second.BlockedCalls, Is.EqualTo(1));
+                var active = first.BlockedCalls == 1 ? FIRST : SECOND;
+                var status = host.Get(active).GetMonitoringSnapshot();
+                Assert.That(status.State, Is.EqualTo(DeviceRunState.Reconnecting));
                 await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.That(first.BlockedCalls + second.BlockedCalls, Is.EqualTo(1));
 

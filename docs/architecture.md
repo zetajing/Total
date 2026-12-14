@@ -199,6 +199,16 @@ if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
 初始传输耗时计入有效期。断线或超过有效期均返回 false。只在变化时通知的订阅可能因数值长期不变而过期。
 显示持续新鲜度时使用周期上报。事件处理器逐个隔离异常，耗时业务仍须自行移出回调。
 
+### 设备状态
+
+界面通过 device.GetMonitoringSnapshot().State 获取设备运行状态。判定顺序如下。
+
+- Stopped 表示宿主未启动或已停止。
+- Connecting 和 Reconnecting 覆盖建立连接及恢复订阅阶段。排队等候重连时仍显示原状态。
+- Faulted 表示驱动报告故障。Offline 表示驱动未连接。
+- Degraded 表示连接已建立但缺少订阅或仍有宿主错误。
+- Online 表示已连接并已建立订阅。点位是否有效请另用 TryGetFresh 判断。
+
 ## 超时与批量写入
 
 公共基类的 ReadAsync、WriteAsync、ReadManyAsync 和 WriteManyAsync 现在把等锁耗时计入
