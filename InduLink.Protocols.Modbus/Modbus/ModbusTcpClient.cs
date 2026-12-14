@@ -148,19 +148,17 @@ namespace InduLink.Protocols.Modbus
                 using var timeoutCts = new CancellationTokenSource(_options.ConnectTimeoutMilliseconds);
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
-                var connectTask = client.ConnectAsync(_options.Host, _options.Port);
-                var waitTask = Task.Delay(Timeout.Infinite, linkedCts.Token);
-                var completed = await Task.WhenAny(connectTask, waitTask).ConfigureAwait(false);
-
-                if (completed == waitTask)
+                // 将取消传给实际连接，避免调用方超时后仍有后台连接任务。
+                try
                 {
-                    client.Close();
-                    try { await connectTask.ConfigureAwait(false); } catch { }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    throw new InduLinkTimeoutException("Modbus TCP connect timeout.");
+                    var connect = client.ConnectAsync(_options.Host, _options.Port, linkedCts.Token);
+                    await connect.ConfigureAwait(false);
                 }
-
-                await connectTask.ConfigureAwait(false);
+                catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new InduLinkTimeoutException("Modbus TCP connect timeout.", error);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
                 var master = new ModbusFactory().CreateMaster(client);
                 _tcpClient = client;
                 _master = master;
