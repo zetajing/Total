@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Reflection;
 using System.Net.Sockets;
 using System.Net.NetworkInformation;
 using System.Threading;
@@ -178,6 +179,35 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public void CancelOpcUaSubscriptionWithoutReservingItsName()
+        {
+            const string DEVICE = "ua";
+            using var client = new OpcUaClient(new OpcUaClientOptions
+            {
+                DeviceId = DEVICE, EndpointUrl = "opc.tcp://127.0.0.1:4840"
+            });
+            var items = new[] { new ReadRequest(DEVICE, "ns=2;s=Value", DataType.Int16) };
+            var request = new SubscriptionRequest("cancelled", DEVICE, items,
+                TimeSpan.FromSeconds(1), true);
+            var cancelled = new CancellationToken(true);
+            Assert.CatchAsync<OperationCanceledException>(() =>
+                client.SubscribeNativeAsync(request, null, cancelled));
+            // 未连接时重试应进入连接检查，不能被残留的名称拦截。
+            Assert.ThrowsAsync<InduLinkConnectionException>(() =>
+                client.SubscribeNativeAsync(request, null, default));
+        }
+
+        private static void DeliverLateKeepAlive(OpcUaClient client, ISession previous)
+        {
+            // 模拟断开前已排队的旧会话回调，无需真实 PLC 或网络故障注入。
+            var method = typeof(OpcUaClient).GetMethod("OnSessionKeepAlive",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            var error = new Ua.ServiceResult(Ua.StatusCodes.BadCommunicationError);
+            var args = new KeepAliveEventArgs(error, Ua.ServerState.Failed, DateTime.UtcNow);
+            method.Invoke(client, new object[] { previous, args });
+        }
+
+        [Test]
         public async Task OpcUaTypedNodesWritesAndGeneratedSubscriptionChangesWorkAfterRestart()
         {
             var directory = TemporaryPki();
@@ -222,11 +252,16 @@ namespace InduLink.Tests
                 await client.UnsubscribeAsync(subscription, CancellationToken.None);
                 simulator.SetValue("ns=2;s=Line/Speed", "88.25");
                 Assert.That(await client.ReadFloatAsync("ns=2;s=Line/Speed"), Is.EqualTo(88.25f));
+                var field = typeof(OpcUaClient).GetField("_session",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                var previous = (ISession)field.GetValue(client);
                 await client.DisconnectAsync();
                 await simulator.StopAsync();
                 AssertPortReleased(port);
                 await simulator.StartAsync();
                 await client.ConnectAsync();
+                DeliverLateKeepAlive(client, previous);
+                Assert.That(client.IsConnected, Is.True);
                 Assert.That(await client.ReadFloatAsync("ns=2;s=Line/Speed"), Is.EqualTo(12.5f));
                 await simulator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
                 AssertPortReleased(port);
