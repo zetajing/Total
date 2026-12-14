@@ -18,6 +18,39 @@ namespace InduLink.Tests
     public sealed class PollingAndTimeoutStabilityTests
     {
         [Test]
+        public async Task MergeOnlyEquivalentPollingRequests()
+        {
+            const string DEVICE = "line|device";
+            const string ADDRESS = "data|1";
+            const ushort LENGTH = 2;
+            const int EXPECTED_READS = 4;
+            var timeout = TimeSpan.FromSeconds(1);
+            var interval = TimeSpan.FromMinutes(1);
+            var reads = 0;
+            using var client = new PollingClient(DEVICE);
+            client.ReadValue = () => Interlocked.Increment(ref reads);
+            await using var scheduler = new PollingScheduler();
+            // 首尾是不同实例，仍应共享一次读取；中间三个请求的解码或超时不同。
+            var items = new[]
+            {
+                new ReadRequest(DEVICE, ADDRESS, DataType.String),
+                new ReadRequest(DEVICE, ADDRESS, DataType.String, LENGTH),
+                new ReadRequest(DEVICE, ADDRESS, DataType.String, timeout: timeout),
+                new ReadRequest(DEVICE, ADDRESS, DataType.ByteArray),
+                new ReadRequest(DEVICE, ADDRESS, DataType.String)
+            };
+            var request = new SubscriptionRequest("merge", DEVICE, items, interval, false);
+            var received = new TaskCompletionSource<SubscriptionEvent>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            await scheduler.SubscribeAsync(client, request,
+                (_, args) => received.TrySetResult(args), CancellationToken.None);
+            var result = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(reads, Is.EqualTo(EXPECTED_READS));
+            Assert.That(result.Values.Count, Is.EqualTo(items.Length));
+            Assert.That(result.Values[0], Is.SameAs(result.Values[^1]));
+        }
+
+        [Test]
         public async Task Polling_PreservesCaseSensitiveAddressesAndMergesExactDuplicates()
         {
             using (var scheduler = new PollingScheduler())

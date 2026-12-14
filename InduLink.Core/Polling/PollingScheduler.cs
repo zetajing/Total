@@ -185,14 +185,13 @@ namespace InduLink.Runtime.Polling
                 throw new ObjectDisposedException(GetType().FullName);
         }
 
-        private static string CreateRequestKey(ReadRequest request)
+        // 逐字段比较，保留地址大小写；分隔符也可以是设备名和地址的一部分。
+        private readonly record struct RequestKey(
+            string DeviceId, string Address, DataType DataType, ushort Length, TimeSpan? Timeout)
         {
-            return string.Concat(
-                request.DeviceId, "|",
-                request.Address, "|",
-                request.DataType.ToString(), "|",
-                request.Length.ToString(CultureInfo.InvariantCulture), "|",
-                request.Timeout.HasValue ? request.Timeout.Value.Ticks.ToString(CultureInfo.InvariantCulture) : string.Empty);
+            public RequestKey(ReadRequest request)
+                : this(request.DeviceId, request.Address, request.DataType,
+                    request.Length, request.Timeout) { }
         }
 
         private static string BuildFingerprint(IEnumerable<DataValue> values)

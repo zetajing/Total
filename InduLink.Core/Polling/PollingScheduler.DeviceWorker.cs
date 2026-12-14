@@ -176,28 +176,21 @@ namespace InduLink.Runtime.Polling
                 DateTimeOffset now)
             {
                 var mergedRequests = new List<ReadRequest>();
-                // Addresses can be case-sensitive (for example MQTT topics and Redis keys).
-                var requestIndexes = new Dictionary<string, int>(StringComparer.Ordinal);
-                // 合并、映射结果和回填三个阶段都要用同一个 key；按引用缓存后每个请求每周期只拼接一次。
-                var keyByRequest = new Dictionary<ReadRequest, string>(ReferenceEqualityComparer.Instance);
-
+                var unique_requests = new HashSet<RequestKey>();
                 foreach (var registration in due)
                 {
                     foreach (var request in registration.Request.Items)
                     {
-                        var key = GetRequestKey(keyByRequest, request);
-                        if (!requestIndexes.ContainsKey(key))
-                        {
-                            requestIndexes[key] = mergedRequests.Count;
+                        if (unique_requests.Add(new RequestKey(request)))
                             mergedRequests.Add(request);
-                        }
                     }
                 }
 
                 if (mergedRequests.Count == 0)
                     return;
 
-                var valuesByKey = await ExecutePollingReadsAsync(mergedRequests, keyByRequest).ConfigureAwait(false);
+                var valuesByKey = await ExecutePollingReadsAsync(mergedRequests)
+                    .ConfigureAwait(false);
                 _cts.Token.ThrowIfCancellationRequested();
 
                 foreach (var registration in due)
@@ -210,7 +203,7 @@ namespace InduLink.Runtime.Polling
                     foreach (var request in registration.Request.Items)
                     {
                         DataValue value;
-                        if (valuesByKey.TryGetValue(GetRequestKey(keyByRequest, request), out value))
+                        if (valuesByKey.TryGetValue(new RequestKey(request), out value))
                         {
                             values.Add(value);
                         }
@@ -257,11 +250,10 @@ namespace InduLink.Runtime.Polling
                 }
             }
 
-            private async Task<Dictionary<string, DataValue>> ExecutePollingReadsAsync(
-                IReadOnlyList<ReadRequest> mergedRequests,
-                IDictionary<ReadRequest, string> keyByRequest)
+            private async Task<Dictionary<RequestKey, DataValue>> ExecutePollingReadsAsync(
+                IReadOnlyList<ReadRequest> mergedRequests)
             {
-                var valuesByKey = new Dictionary<string, DataValue>(StringComparer.Ordinal);
+                var valuesByKey = new Dictionary<RequestKey, DataValue>();
                 var batches = CreatePollingReadBatches(mergedRequests);
 
                 for (var i = 0; i < batches.Count; i++)
@@ -275,7 +267,7 @@ namespace InduLink.Runtime.Polling
                         if (client == null)
                             throw new OperationCanceledException(_cts.Token);
                         var result = await client.ReadManyAsync(batch, _cts.Token).ConfigureAwait(false);
-                        MapBatchResults(batch, result, valuesByKey, keyByRequest);
+                        MapBatchResults(batch, result, valuesByKey);
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                     {
@@ -293,7 +285,7 @@ namespace InduLink.Runtime.Polling
                                 batches.Count,
                                 batch.Count),
                             ex);
-                        MapFailedBatch(batch, valuesByKey, ex.Message, keyByRequest);
+                        MapFailedBatch(batch, valuesByKey, ex.Message);
                     }
                 }
 
@@ -392,14 +384,13 @@ namespace InduLink.Runtime.Polling
             private static void MapBatchResults(
                 IReadOnlyList<ReadRequest> batch,
                 BatchReadResult result,
-                IDictionary<string, DataValue> valuesByKey,
-                IDictionary<ReadRequest, string> keyByRequest)
+                IDictionary<RequestKey, DataValue> valuesByKey)
             {
                 var values = result == null || result.Values == null ? new DataValue[0] : result.Values;
                 for (var i = 0; i < batch.Count; i++)
                 {
                     var request = batch[i];
-                    valuesByKey[GetRequestKey(keyByRequest, request)] = i < values.Count
+                    valuesByKey[new RequestKey(request)] = i < values.Count
                         ? values[i]
                         : new DataValue(
                             request.Address,
@@ -414,13 +405,12 @@ namespace InduLink.Runtime.Polling
 
             private static void MapFailedBatch(
                 IReadOnlyList<ReadRequest> batch,
-                IDictionary<string, DataValue> valuesByKey,
-                string error,
-                IDictionary<ReadRequest, string> keyByRequest)
+                IDictionary<RequestKey, DataValue> valuesByKey,
+                string error)
             {
                 foreach (var request in batch)
                 {
-                    valuesByKey[GetRequestKey(keyByRequest, request)] = new DataValue(
+                    valuesByKey[new RequestKey(request)] = new DataValue(
                         request.Address,
                         request.DataType,
                         null,
@@ -429,22 +419,6 @@ namespace InduLink.Runtime.Polling
                         DateTimeOffset.UtcNow,
                         error);
                 }
-            }
-
-            /// <summary>
-            /// 按引用缓存请求 key。批处理计划器可能返回原始请求实例，也可能返回新实例，
-            /// 因此这里保留未命中时的回退计算，不依赖调用方的实例复用。
-            /// </summary>
-            private static string GetRequestKey(IDictionary<ReadRequest, string> cache, ReadRequest request)
-            {
-                string key;
-                if (!cache.TryGetValue(request, out key))
-                {
-                    key = CreateRequestKey(request);
-                    cache[request] = key;
-                }
-
-                return key;
             }
 
             private async Task WaitForWakeAsync(TimeSpan delay)
