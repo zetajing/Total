@@ -203,5 +203,19 @@ await queue.DeliverPendingAsync(sink, token);
 派送按目录枚举，无顺序保证。调用方在启动或网络恢复时主动派送，失败中止并保留文件，
 下次派送仍用原编号。重复调用不会绕过接收端去重要求。
 
+也可以在宿主的后台任务中启用自动补传。每个目录只启动一次，退出时取消并等待任务。
+下例只重试超时，业务可根据接收端返回的错误类型调整，其他异常由宿主捕获并报警。
+
+~~~csharp
+await queue.RunDeliveryAsync(sink, TimeSpan.FromSeconds(5), error =>
+{
+    logger.Warn(error.Message);
+    return error is TimeoutException;
+}, token);
+~~~
+
+启动立即派送，成功或空闲后等待一个周期。连续失败按 1、2、4、8、16 倍周期等待，
+最多等待 16 倍，成功后恢复。记录损坏和取消直接抛出。无法派送时本轮后续记录也会等待。
+
 每个目录同时只允许一个派送者。目录内为明文 JSON，请限制访问权限并监视磁盘空间。
 文件损坏或磁盘写满需报警并人工处理。入队失败时不要向上游确认已持久化。

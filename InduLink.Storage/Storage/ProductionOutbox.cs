@@ -94,6 +94,44 @@ public sealed class ProductionOutbox
         return delivered;
     }
 
+    /// <summary>由宿主等待并取消。仅对业务明确允许的临时故障退避重试。</summary>
+    public async Task RunDeliveryAsync(
+        IProductionSink sink, TimeSpan interval, Func<Exception, bool> can_retry,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentNullException.ThrowIfNull(can_retry);
+        const int MAX_MULTIPLIER = 16;
+        const int BACKOFF_FACTOR = 2;
+        if (interval < TimeSpan.FromMilliseconds(1) ||
+            interval.TotalMilliseconds > int.MaxValue / MAX_MULTIPLIER)
+            throw new ArgumentOutOfRangeException(nameof(interval));
+
+        var multiplier = 1;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                await DeliverPendingAsync(sink, token).ConfigureAwait(false);
+                multiplier = 1;
+            }
+            catch (Exception error) when (error is not (
+                InvalidDataException or JsonException or OperationCanceledException))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!can_retry(error)) throw;
+
+                // 故障期间限制请求频率，等待时不持有派送文件锁。
+                await Task.Delay(interval * multiplier, token).ConfigureAwait(false);
+                multiplier = Math.Min(MAX_MULTIPLIER, multiplier * BACKOFF_FACTOR);
+                continue;
+            }
+
+            await Task.Delay(interval, token).ConfigureAwait(false);
+        }
+    }
+
     private string GetPath(string event_id)
     {
         // 条码可能包含斜杠等路径字符，文件名不直接使用业务输入。

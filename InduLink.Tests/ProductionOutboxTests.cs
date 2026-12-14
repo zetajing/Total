@@ -54,8 +54,53 @@ public sealed class ProductionOutboxTests
         Assert.IsEmpty(Directory.GetFiles(_directory));
     }
 
+    [Test]
+    public async Task RetryLostAcknowledgmentAndStopAfterConfirmation()
+    {
+        var queue = new ProductionOutbox(_directory);
+        queue.Enqueue(EVENT_ID, new InduLinkDataRecord { ValueText = VALUE });
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sink = new TestSink { OnDuplicate = stop.Cancel };
+        var interval = TimeSpan.FromMilliseconds(10);
+        var worker = queue.RunDeliveryAsync(sink, interval, error => error is IOException,
+            stop.Token);
+
+        Assert.CatchAsync<OperationCanceledException>(() => worker);
+        Assert.That(sink.Committed.Count, Is.EqualTo(1));
+        Assert.That(await queue.DeliverPendingAsync(sink), Is.Zero);
+    }
+
+    [Test]
+    public async Task PreservePendingRecordWhenRetryIsDenied()
+    {
+        var queue = new ProductionOutbox(_directory);
+        queue.Enqueue(EVENT_ID, new InduLinkDataRecord { ValueText = VALUE });
+        var sink = new TestSink();
+        var interval = TimeSpan.FromSeconds(1);
+        Assert.ThrowsAsync<IOException>(() =>
+            queue.RunDeliveryAsync(sink, interval, _ => false, CancellationToken.None));
+        Assert.That(await queue.DeliverPendingAsync(sink), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void StopOnCorruptFileEvenWhenRetryIsAllowed()
+    {
+        var queue = new ProductionOutbox(_directory);
+        queue.Enqueue(EVENT_ID, new InduLinkDataRecord { ValueText = VALUE });
+        var path = Directory.GetFiles(_directory)[0];
+        // 模拟掉电后文件截断，避免在无人值守时反复重试坏文件。
+        File.WriteAllText(path, string.Empty);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var sink = new TestSink();
+        Assert.ThrowsAsync<System.Text.Json.JsonException>(() =>
+            queue.RunDeliveryAsync(sink, TimeSpan.FromSeconds(1), _ => true, stop.Token));
+        Assert.That(sink.Committed, Is.Empty);
+        Assert.That(File.Exists(path), Is.True);
+    }
+
     private sealed class TestSink : IProductionSink
     {
+        public Action OnDuplicate { get; init; }
         public Dictionary<string, string> Committed { get; } = new();
 
         public Task SaveOnceAsync(
@@ -64,6 +109,7 @@ public sealed class ProductionOutboxTests
             // 模拟第一次提交已落库但确认丢失，第二次按唯一编号返回已有结果。
             if (Committed.TryAdd(event_id, records[0].ValueText))
                 throw new IOException("确认丢失");
+            OnDuplicate?.Invoke();
             return Task.CompletedTask;
         }
     }
