@@ -7,7 +7,9 @@
 | 能力 | 程序集 |
 | --- | --- |
 | 公共契约、数据值、诊断、异常 | `InduLink.Abstractions` |
-| 配置、DeviceHost、轮询、TagTable、快捷扩展 | `InduLink.Runtime` |
+| 客户端、点位、轮询、快捷读写 | `InduLink.Core` |
+| 配置文件、DeviceHost、TagTable | `InduLink.Runtime` |
+| 自定义 Socket 设备适配器 | `InduLink.Protocols.Socket` |
 | TCP、分帧、会话、Socket | `InduLink.Transport` |
 | Modbus TCP/RTU | `InduLink.Protocols.Modbus` |
 | Siemens S7 | `InduLink.Protocols.S7` |

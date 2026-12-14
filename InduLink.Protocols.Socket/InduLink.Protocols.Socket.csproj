@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>InduLink</RootNamespace>
+    <AssemblyName>InduLink.Protocols.Socket</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
+    <ProjectReference Include="..\InduLink.Core\InduLink.Core.csproj" />
+    <ProjectReference Include="..\InduLink.Transport\InduLink.Transport.csproj" />
+  </ItemGroup>
+</Project>

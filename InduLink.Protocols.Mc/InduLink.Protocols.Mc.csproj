@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
-    <ProjectReference Include="..\InduLink.Runtime\InduLink.Runtime.csproj" />
+    <ProjectReference Include="..\InduLink.Core\InduLink.Core.csproj" />
     <ProjectReference Include="..\InduLink.Transport\InduLink.Transport.csproj" />
     <ProjectReference Include="..\InduLink.Protocols.Common\InduLink.Protocols.Common.csproj" />
   </ItemGroup>

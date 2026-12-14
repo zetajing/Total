@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -74,6 +74,10 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Simulation", "InduLink.Simulation\InduLink.Simulation.csproj", "{5C83D1BE-9ED2-483F-911F-28E8DA42811A}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "S7TriggerRecorder", "S7TriggerRecorder\S7TriggerRecorder.csproj", "{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Core", "InduLink.Core\InduLink.Core.csproj", "{8625224F-12AB-47C3-A7CD-AF98C6D09508}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Socket", "InduLink.Protocols.Socket\InduLink.Protocols.Socket.csproj", "{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -397,11 +401,33 @@ Global
 		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x64.Build.0 = Release|Any CPU
 		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x86.ActiveCfg = Release|Any CPU
 		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x86.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x64.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x86.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x64.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x64.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x86.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x86.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x64.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x86.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x64.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x64.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x86.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
-	EndGlobalSection
-	GlobalSection(NestedProjects) = preSolution
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {70AC9ABF-FD0C-4404-9978-24B1239DE14B}

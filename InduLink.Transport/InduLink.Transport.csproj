@@ -7,6 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
-    <ProjectReference Include="..\InduLink.Runtime\InduLink.Runtime.csproj" />
   </ItemGroup>
 </Project>

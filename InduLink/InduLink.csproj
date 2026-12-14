@@ -22,5 +22,6 @@
     <ProjectReference Include="..\InduLink.FileTransfer.Ftp\InduLink.FileTransfer.Ftp.csproj" />
     <ProjectReference Include="..\InduLink.Storage\InduLink.Storage.csproj" />
     <ProjectReference Include="..\InduLink.Storage.MySql\InduLink.Storage.MySql.csproj" />
+    <ProjectReference Include="..\InduLink.Protocols.Socket\InduLink.Protocols.Socket.csproj" />
   </ItemGroup>
 </Project>

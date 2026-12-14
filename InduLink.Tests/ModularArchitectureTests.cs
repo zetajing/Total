@@ -27,6 +27,17 @@ namespace InduLink.Tests
             "ads", "mitsubishi-mc", "modbus-rtu", "modbus-tcp", "mqtt", "opc-ua", "redis", "siemens-s7",
         };
 
+        [TestCase(typeof(InduLinkClientBase))]
+        [TestCase(typeof(InduLink.Transport.TcpTransportClient))]
+        [TestCase(typeof(SiemensS7Client))]
+        public void CheckStandaloneModuleDependencies(Type module)
+        {
+            // 防止基础通信重新引入配置文件、设备宿主和密钥管理。
+            var dependencies = module.Assembly.GetReferencedAssemblies();
+            foreach (var dependency in dependencies)
+                Assert.AreNotEqual("InduLink.Runtime", dependency.Name);
+        }
+
         [Test]
         public void DefaultSdk_RegistersExactlyTheCanonicalProtocols()
         {

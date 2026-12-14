@@ -7,7 +7,10 @@
 - 只连接一种 PLC：引用对应协议程序集，直接创建 `Options + Client`。
 - 配置驱动、多设备运行：引用 `InduLink`，使用 `InduLinkSdk`、`InduLinkDeviceHost`。
 - 只做 MES JSON：引用 `InduLink.Mes.Http`。
-- 只做 TCP/Socket：引用 `InduLink.Transport`。
+- 原始 TCP 收发引用 `InduLink.Transport`。使用 SocketBridgeClient 或
+  TcpSocketServerHost 时引用 `InduLink.Protocols.Socket`。
+- 升级需重新编译应用并部署新依赖。公共命名空间保持原样。手工引用 DLL 时补上
+  `InduLink.Core`，需要宿主的应用显式引用 Runtime。MQTT 的点表网关仍依赖 Runtime。
 - 需要历史数据：业务层依赖 `IInduLinkHistoryStore`，数据库选择只放在创建入口。
 
 SDK 类库当前目标框架为 `net8.0`，WPF/WinForms 应用目标框架为 `net8.0-windows`，Snap7Server 为 x86 的 `net8.0` 控制台项目。快捷扩展、Tag 和轮询位于 `InduLink.Runtime`；配置位于 `InduLink.Runtime.Configuration`；存储公共类型位于 `InduLink.Storage`。
@@ -17,7 +20,9 @@ SDK 类库当前目标框架为 `net8.0`，WPF/WinForms 应用目标框架为 `n
 | 程序集 | 责任 |
 | --- | --- |
 | `InduLink.Abstractions` | 客户端契约、请求/返回模型、枚举、能力、日志、诊断和异常 |
-| `InduLink.Runtime` | 客户端基类、轮询、DeviceHost、配置、协议注册表、TagTable、快捷扩展 |
+| `InduLink.Core` | 客户端基类、轮询、点位、协议注册表、设备配置模型、快捷扩展 |
+| `InduLink.Runtime` | DeviceHost、配置文件序列化、TagTable、网关 |
+| `InduLink.Protocols.Socket` | 工业 Socket 适配器和服务端宿主 |
 | `InduLink.Transport` | TCP 客户端/服务端、会话、分帧、原始 Socket |
 | `InduLink.Protocols.Common` | 寄存器、文本编解码等协议共享实现 |
 | `InduLink.Protocols.*` | 各协议的 Options、地址解析、连接和读写实现 |
