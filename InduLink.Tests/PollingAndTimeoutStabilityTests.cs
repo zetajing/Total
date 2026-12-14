@@ -297,6 +297,102 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task ExpireSpecializedReadInQueueWithoutDispatch()
+        {
+            const int BUDGET_MS = 100;
+            using var client = new NonCooperativeClient(new RecordingLogger(), BUDGET_MS);
+            var request = new ReadRequest(client.DeviceId, "blocked", DataType.Int16);
+            await client.ReadAsync(request, default);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                Assert.ThrowsAsync<InduLinkQueueTimeoutException>(() =>
+                    client.ReadSpecialAsync(request, stop.Token));
+                Assert.That(client.SecondReadEntered.Task.IsCompleted, Is.False);
+                Assert.That(client.GetDiagnosticSnapshot().QueueTimeoutCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                client.FirstRead.TrySetResult(true);
+            }
+        }
+
+        [Test]
+        public async Task KeepDriverLockedAfterSpecializedReadTimeout()
+        {
+            const int BUDGET_MS = 100;
+            using var client = new NonCooperativeClient(new RecordingLogger(), BUDGET_MS);
+            var request = new ReadRequest(client.DeviceId, "special", DataType.Int16);
+            var deadline = TimeSpan.FromSeconds(2);
+            try
+            {
+                Assert.ThrowsAsync<InduLinkTimeoutException>(() =>
+                    client.ReadSpecialAsync(request, default).WaitAsync(deadline));
+                var result = await client.ReadAsync(request, default);
+                Assert.That(result.Quality, Is.EqualTo(QualityStatus.Bad));
+                Assert.That(client.SecondReadEntered.Task.IsCompleted, Is.False);
+                Assert.That(client.TimeoutCleanupCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                client.FirstRead.TrySetResult(true);
+            }
+
+            var fresh = await client.ReadSpecialAsync(request, default);
+            Assert.That(fresh.Quality, Is.EqualTo(QualityStatus.Good));
+        }
+
+        [Test]
+        public async Task KeepExternalBufferOwnedUntilDriverReturns()
+        {
+            const int BUDGET_MS = 100;
+            const int RELEASE_MS = 250;
+            using var client = new NonCooperativeClient(new RecordingLogger(), BUDGET_MS);
+            var request = new ReadRequest(client.DeviceId, "external", DataType.Int16);
+            var read = client.ReadInPlaceAsync(request);
+            try
+            {
+                // 模拟驱动忽略取消并继续写入外部对象，不能提前返回控制权。
+                await Task.Delay(RELEASE_MS);
+                Assert.That(read.IsCompleted, Is.False);
+            }
+            finally
+            {
+                client.FirstRead.TrySetResult(true);
+            }
+
+            Assert.ThrowsAsync<InduLinkTimeoutException>(() => read);
+            Assert.That(client.TimeoutCleanupCalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task DistinguishDispatchedAndQueuedSpecialWrites()
+        {
+            const int BUDGET_MS = 100;
+            using var client = new NonCooperativeClient(new RecordingLogger(), BUDGET_MS);
+            var release = NewSignal();
+            client.WriteGate = release.Task;
+            var deadline = TimeSpan.FromSeconds(3);
+            try
+            {
+                // 首条写入在驱动内超时，第二条连锁都没拿到，两者不能报告同一种错误。
+                Assert.ThrowsAsync<InduLinkWriteUncertainException>(() =>
+                    client.WriteSpecialAsync().WaitAsync(deadline));
+                Assert.ThrowsAsync<InduLinkQueueTimeoutException>(() =>
+                    client.WriteSpecialAsync().WaitAsync(deadline));
+                Assert.That(client.WriteCalls, Is.EqualTo(1));
+                Assert.That(client.TimeoutCleanupCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await client.WriteSpecialAsync().WaitAsync(deadline);
+            Assert.That(client.WriteCalls, Is.EqualTo(2));
+            Assert.That(client.GetDiagnosticSnapshot().QueueTimeoutCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task StopExpiredBatchBeforeNextWrite()
         {
             const int TIMEOUT_MS = 100;
@@ -566,6 +662,24 @@ namespace InduLink.Tests
             public TaskCompletionSource<bool> FirstRead { get; } = NewSignal();
             public TaskCompletionSource<bool> SecondReadEntered { get; } = NewSignal();
             public TaskCompletionSource<bool> DisposeCompleted { get; } = NewSignal();
+            // 专用接口与通用读写必须使用同一把通信锁。
+            public Task<DataValue> ReadSpecialAsync(ReadRequest request, CancellationToken token)
+            {
+                return ExecuteExclusiveAsync(inner => ReadCoreAsync(request, inner), token);
+            }
+
+            public Task<DataValue> ReadInPlaceAsync(ReadRequest request)
+            {
+                return ExecuteProtocolReadAsync(token => ReadCoreAsync(request, token),
+                    default, has_external_buffer: true);
+            }
+
+            public Task WriteSpecialAsync()
+            {
+                var request = new WriteRequest(DeviceId, "special", DataType.Int16, 1);
+                return ExecuteExclusiveWriteAsync(token => WriteCoreAsync(request, token), default);
+            }
+
             public Task WriteGate { get; set; } = Task.CompletedTask;
             public int WriteCalls { get; private set; }
             public int TimeoutCleanupCalls { get; private set; }

@@ -111,26 +111,30 @@ namespace InduLink.Runtime
             return ExecuteExclusiveAsync<object>(async token => { await operation(token).ConfigureAwait(false); return null; }, cancellationToken);
         }
 
-        protected async Task<TResult> ExecuteExclusiveAsync<TResult>(Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
+        protected Task<TResult> ExecuteExclusiveAsync<TResult>(
+            Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         {
-            if (operation == null) throw new ArgumentNullException(nameof(operation));
-            await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                ThrowIfDisposed();
-                var result = await operation(cancellationToken).ConfigureAwait(false);
-                RecordSuccess();
-                return result;
-            }
-            catch (Exception ex)
-            {
-                RecordFailure(ex);
-                throw;
-            }
-            finally
-            {
-                _operations.Release();
-            }
+            return ExecuteProtocolReadAsync(operation, cancellationToken, false);
+        }
+
+        protected Task<TResult> ExecuteProtocolReadAsync<TResult>(
+            Func<CancellationToken, Task<TResult>> operation, CancellationToken token,
+            bool has_external_buffer)
+        {
+            ArgumentNullException.ThrowIfNull(operation);
+            // 专用读取返回结构体或数组，无法用 Bad 样本表示失败，保留异常契约。
+            return ExecuteReadAsync<Func<CancellationToken, Task<TResult>>, TResult>(
+                operation, _defaultOperationTimeout, "protocol operation", token,
+                static (invoke, token) => invoke(token),
+                (_, elapsed) => RecordSuccess(elapsed), bad: null, has_external_buffer);
+        }
+
+        protected Task ExecuteExclusiveWriteAsync(
+            Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(operation);
+            return ExecuteWriteAsync(operation, _defaultOperationTimeout, "protocol write",
+                cancellationToken, static (invoke, token) => invoke(token));
         }
 
         public HealthSnapshot GetHealth() => _diagnostics.GetHealth();

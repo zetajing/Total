@@ -88,7 +88,7 @@ namespace InduLink.Protocols.Ads
             if (value == null) throw new ArgumentNullException(nameof(value));
             var address = _parser.ParseTyped(variableName);
             var copiedArgs = CopyArguments(args);
-            return ExecuteExclusiveAsync(async token =>
+            return ExecuteExclusiveWriteAsync(async token =>
             {
                 var client = GetConnectedClient();
                 var handle = await GetVariableHandleAsync(client, address.Normalized, token).ConfigureAwait(false);
@@ -117,7 +117,7 @@ namespace InduLink.Protocols.Ads
             if (values.Count <= 0) throw new ArgumentOutOfRangeException(nameof(values), "Array length must be greater than zero.");
             var address = _parser.ParseTyped(variableName);
             var copiedValues = values.ToArray();
-            return ExecuteExclusiveAsync(async token =>
+            return ExecuteExclusiveWriteAsync(async token =>
             {
                 var client = GetConnectedClient();
                 var length = await ResolveArrayLengthAsync(client, address.Normalized, typeof(T), copiedValues.Length, token).ConfigureAwait(false);

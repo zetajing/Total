@@ -56,7 +56,26 @@ namespace InduLink.Protocols.Modbus
             if (request.Length < 4) throw new ArgumentException("Modbus RTU 请求长度不能少于 4 字节。", nameof(requestFrame));
             if (!ModbusRtuFrameCodec.HasValidCrc(request)) throw new ArgumentException("Modbus RTU 请求 CRC 错误。", nameof(requestFrame));
 
-            return ExecuteExclusiveAsync(token => Task.Run(() => TransceiveRaw(request, token), token), cancellationToken);
+            const byte READ_COILS = 0x01;
+            const byte READ_INPUT_REGISTERS = 0x04;
+            if (request[1] is >= READ_COILS and <= READ_INPUT_REGISTERS)
+                return ExecuteExclusiveAsync(
+                    token => Task.Run(() => TransceiveRaw(request, token), token),
+                    cancellationToken);
+
+            // 非标准功能码可能改变设备状态，失去确认时按写入结果未知处理。
+            return SendRawWriteAsync(request, cancellationToken);
+        }
+
+        private async Task<byte[]> SendRawWriteAsync(byte[] request, CancellationToken token)
+        {
+            byte[] response = null;
+            await ExecuteExclusiveWriteAsync(async inner =>
+            {
+                response = await Task.Run(() => TransceiveRaw(request, inner), inner)
+                    .ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+            return response;
         }
 
         private byte[] TransceiveRaw(byte[] request, CancellationToken cancellationToken)
@@ -70,6 +89,7 @@ namespace InduLink.Protocols.Modbus
                 _options.ReadTimeout, request[0], request[1], request.Length));
             _serialPort.DiscardInBuffer();
             Logger.Trace("Modbus RTU RAW input buffer cleared.");
+            cancellationToken.ThrowIfCancellationRequested();
             _serialPort.Write(request, 0, request.Length);
             OnFrameTraced(new ModbusRtuFrameEventArgs(ModbusRtuFrameDirection.Transmit, request, true));
             Logger.Info("Modbus RTU TX (raw) | " + BitConverter.ToString(request).Replace('-', ' '));

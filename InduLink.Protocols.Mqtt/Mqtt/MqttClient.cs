@@ -189,7 +189,8 @@ namespace InduLink.Protocols.Mqtt
         {
             ValidateKey(key);
             if (value == null) throw new ArgumentNullException(nameof(value));
-            return ExecuteExclusiveAsync(token => PublishKeyValueAsync(key, value, token), cancellationToken);
+            return ExecuteExclusiveWriteAsync(
+                token => PublishKeyValueAsync(key, value, token), cancellationToken);
         }
 
         public Task SetManyAsync(IReadOnlyCollection<KeyValueWrite> entries, CancellationToken cancellationToken)
@@ -202,11 +203,14 @@ namespace InduLink.Protocols.Mqtt
                 ValidateKey(entry.Key);
             }
 
-            return ExecuteExclusiveAsync(async token =>
+            return ExecuteExclusiveWriteAsync(async token =>
             {
                 EnsureConnected();
                 foreach (var entry in requestedEntries)
+                {
+                    token.ThrowIfCancellationRequested();
                     await PublishKeyValueAsync(entry.Key, entry.Value, token).ConfigureAwait(false);
+                }
             }, cancellationToken);
         }
 

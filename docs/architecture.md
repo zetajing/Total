@@ -207,6 +207,13 @@ if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
 InduLinkQueueTimeoutException，代表尚未调用驱动。驱动收到写入后若失去确认，
 InduLinkWriteUncertainException 必须按结果未知处理。
 
+ADS 结构体与数组、S7 数据块、Redis 和 MQTT 键值接口共用设备的操作预算。
+专用读取无法返回 Bad 样本时抛出超时异常。RTU 原始帧的 01 到 04 功能码按读取处理，
+其余功能码在失去确认时按可能写入处理。订阅管理操作不视作设备写入。
+S7 原地填充已有对象的 ReadDbClassAsync 重载会等驱动退出再返回，
+防止调用方重新使用对象时仍被后台修改。若驱动忽略取消，等待可能超过预算。
+需要及时结束等待时应使用返回新对象的重载。
+
 基类默认逐项执行的批量读写会在调用驱动前后检查取消状态。单项读取超时后，
 迟到的结果标记为 Bad，批次仍有预算时继续下一项。写入超时后停止下发后续项，
 已发出的写入不能撤回。协议自行实现的合并报文不具备逐项取消能力。

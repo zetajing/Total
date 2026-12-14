@@ -94,7 +94,7 @@ namespace InduLink.Protocols.Redis
         {
             ValidateKey(key);
             if (value == null) throw new ArgumentNullException(nameof(value));
-            return ExecuteExclusiveAsync(async token =>
+            return ExecuteExclusiveWriteAsync(async token =>
             {
                 EnsureConnected();
                 token.ThrowIfCancellationRequested();
@@ -114,7 +114,7 @@ namespace InduLink.Protocols.Redis
                 ValidateKey(entry.Key);
             }
 
-            return ExecuteExclusiveAsync(async token =>
+            return ExecuteExclusiveWriteAsync(async token =>
             {
                 EnsureConnected();
                 var pairs = requestedEntries

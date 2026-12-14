@@ -43,11 +43,16 @@ namespace InduLink.Runtime
         private async Task<TResult> ExecuteReadAsync<TRequest, TResult>(
             TRequest request, TimeSpan budget, string name, CancellationToken token,
             Func<TRequest, CancellationToken, Task<TResult>> read,
-            Action<TResult, long> record, Func<TRequest, string, TResult> bad)
+            Action<TResult, long> record, Func<TRequest, string, TResult> bad,
+            bool has_external_buffer = false)
         {
             var elapsed = Stopwatch.StartNew();
             var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
-            if (timeout == TimeSpan.Zero) return bad(request, QUEUE_TIMEOUT);
+            if (timeout == TimeSpan.Zero)
+            {
+                if (bad == null) throw new InduLinkQueueTimeoutException(QUEUE_TIMEOUT);
+                return bad(request, QUEUE_TIMEOUT);
+            }
             Task<TResult> pending = null;
             bool can_release = true;
             try
@@ -55,7 +60,10 @@ namespace InduLink.Runtime
                 ThrowIfDisposed();
                 using var source = CreateOperationCancellation(timeout, token);
                 pending = read(request, source.Token);
-                var result = await pending.WaitAsync(source.Token).ConfigureAwait(false);
+                // 原地写入调用方对象时，驱动退出之前不能把对象交还给调用方。
+                var completion = has_external_buffer ? pending : pending.WaitAsync(source.Token);
+                var result = await completion.ConfigureAwait(false);
+                source.Token.ThrowIfCancellationRequested();
                 record(result, elapsed.ElapsedMilliseconds);
                 return result;
             }
@@ -67,11 +75,13 @@ namespace InduLink.Runtime
                 if (is_cancelled) throw;
                 var error = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
                 RecordFailure(error, true, elapsed.ElapsedMilliseconds);
+                if (bad == null) throw error;
                 return bad(request, error.Message);
             }
             catch (Exception error) when (error is not ObjectDisposedException || pending != null)
             {
                 RecordFailure(error, IsConnectionFailure(error), elapsed.ElapsedMilliseconds);
+                if (bad == null) throw;
                 return bad(request, error.Message);
             }
             finally
@@ -132,6 +142,7 @@ namespace InduLink.Runtime
                 using var source = CreateOperationCancellation(timeout, token);
                 pending = write(request, source.Token);
                 await pending.WaitAsync(source.Token).ConfigureAwait(false);
+                source.Token.ThrowIfCancellationRequested();
                 RecordSuccess(elapsed.ElapsedMilliseconds);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
