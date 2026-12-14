@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Exceptions;
@@ -31,8 +30,7 @@ namespace InduLink.Protocols.Ads
         protected override async Task ConnectCoreAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var existing = GetClientSnapshot();
-            if (existing != null && existing.IsConnected && Volatile.Read(ref _transportLost) == 0) return;
+            if (IsConnected) return;
 
             BeckhoffAdsClient client = null;
             try
@@ -46,65 +44,103 @@ namespace InduLink.Protocols.Ads
                 client.ConnectionStateChanged += _connectionStateHandler;
                 client.AdsNotificationEx += _notificationHandler;
 
-                if (string.IsNullOrWhiteSpace(_options.AmsNetId))
-                    await client.ConnectAsync(_options.Port, cancellationToken).ConfigureAwait(false);
-                else
-                    await client.ConnectAsync(new AmsNetId(_options.AmsNetId), _options.Port, cancellationToken).ConfigureAwait(false);
-
-                cancellationToken.ThrowIfCancellationRequested();
-                if (_options.ValidateTargetStateOnConnect)
-                {
-                    var stateResult = await client.ReadStateAsync(cancellationToken).ConfigureAwait(false);
-                    EnsureSucceeded(stateResult, "ADS target state probe");
-                    lock (_clientSync)
-                    {
-                        _deviceState = new AdsDeviceStateSnapshot(
-                            stateResult.State.AdsState.ToString(),
-                            stateResult.State.DeviceState,
-                            stateResult.TimeStamp == default(DateTimeOffset) ? DateTimeOffset.UtcNow : stateResult.TimeStamp);
-                    }
-                }
-
+                var state = await OpenTransportAsync(client, cancellationToken)
+                    .ConfigureAwait(false);
                 client.Timeout = _options.OperationTimeoutMilliseconds;
-                var previousClient = GetClientSnapshot();
-                if (previousClient != null && !ReferenceEquals(previousClient, client))
-                    await CloseClientAsync(previousClient, CancellationToken.None).ConfigureAwait(false);
+                await ActivateConnectionAsync(client, state, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await CloseClientAsync(client, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception error)
+            {
+                await CloseClientAsync(client, CancellationToken.None).ConfigureAwait(false);
+                throw new InduLinkConnectionException("ADS 连接或恢复订阅失败。", error);
+            }
+        }
+
+        private async Task<AdsDeviceStateSnapshot> OpenTransportAsync(
+            BeckhoffAdsClient client, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(_options.AmsNetId))
+                await client.ConnectAsync(_options.Port, token).ConfigureAwait(false);
+            else
+                await client.ConnectAsync(new AmsNetId(_options.AmsNetId), _options.Port, token)
+                    .ConfigureAwait(false);
+
+            token.ThrowIfCancellationRequested();
+            if (!_options.ValidateTargetStateOnConnect) return null;
+
+            var result = await client.ReadStateAsync(token).ConfigureAwait(false);
+            EnsureSucceeded(result, "ADS target state probe");
+            return new AdsDeviceStateSnapshot(
+                result.State.AdsState.ToString(), result.State.DeviceState,
+                result.TimeStamp == default ? DateTimeOffset.UtcNow : result.TimeStamp);
+        }
+
+        internal async Task ActivateConnectionAsync(
+            BeckhoffAdsClient client, AdsDeviceStateSnapshot state, CancellationToken token)
+        {
+            // 切换和恢复必须串行，避免并发新增订阅被重复安装。
+            await _nativeGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                var previous = GetClientSnapshot();
+                if (previous != null)
+                {
+                    // 旧连接失效后只能丢弃旧编号，不能交给新连接删除。
+                    DeleteNativeNotificationHandles(null);
+                    await CloseClientAsync(previous, CancellationToken.None).ConfigureAwait(false);
+                }
 
                 lock (_clientSync)
                 {
                     _handle_cache.Attach(client);
+                    _is_restoring = true;
                     _adsClient = client;
                     _transportLost = 0;
                 }
-                client = null;
+                await RestoreNotificationsAsync(client, state, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _nativeGate.Release();
+            }
+        }
 
-                await _nativeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
+        private async Task RestoreNotificationsAsync(
+            BeckhoffAdsClient client, AdsDeviceStateSnapshot state, CancellationToken token)
+        {
+            try
+            {
+                foreach (var registration in _nativeSubscriptions.Values)
                 {
-                    foreach (var registration in _nativeSubscriptions.Values.ToList())
-                    {
-                        try { await InstallNativeSubscriptionAsync(registration, cancellationToken).ConfigureAwait(false); }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception ex)
-                        {
-                            Logger.Warn("ADS subscription restore failed | Id=" + registration.Id + " | " + ex.Message);
-                        }
-                    }
+                    await InstallNativeSubscriptionAsync(registration, token)
+                        .ConfigureAwait(false);
                 }
-                finally
+
+                token.ThrowIfCancellationRequested();
+                lock (_clientSync)
                 {
-                    _nativeGate.Release();
+                    GetConnectedClient();
+                    if (state != null) _deviceState = state;
+                    _is_restoring = false;
                 }
             }
-            catch (OperationCanceledException)
+            catch
             {
-                await CloseClientAsync(client ?? GetClientSnapshot(), CancellationToken.None).ConfigureAwait(false);
+                // 保留逻辑订阅供下次重连，撤销本轮成功安装的通知。
+                lock (_clientSync)
+                {
+                    _transportLost = 1;
+                    _is_restoring = false;
+                }
+                await DeleteNativeNotificationHandlesAsync(client, CancellationToken.None)
+                    .ConfigureAwait(false);
                 throw;
-            }
-            catch (Exception ex)
-            {
-                await CloseClientAsync(client ?? GetClientSnapshot(), CancellationToken.None).ConfigureAwait(false);
-                throw new InduLinkConnectionException("Failed to connect TwinCAT ADS endpoint.", ex);
             }
         }
 

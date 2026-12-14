@@ -91,14 +91,15 @@ namespace InduLink.Protocols.Ads
 
         private void OnAdsNotification(object sender, AdsNotificationExEventArgs eventArgs)
         {
+            NotificationBinding binding;
             lock (_clientSync)
             {
+                // 连接和句柄必须属于同一时刻，重连后驱动可能复用相同的通知编号。
                 if (!ReferenceEquals(sender, _adsClient) || _transportLost != 0) return;
-            }
-            NotificationBinding binding;
-            lock (_notificationSync)
-            {
-                if (!_notificationBindings.TryGetValue(eventArgs.Handle, out binding)) return;
+                lock (_notificationSync)
+                {
+                    if (!_notificationBindings.TryGetValue(eventArgs.Handle, out binding)) return;
+                }
             }
 
             var timestamp = eventArgs.TimeStamp == default(DateTimeOffset) ? DateTimeOffset.UtcNow : eventArgs.TimeStamp;

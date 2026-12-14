@@ -37,6 +37,7 @@ namespace InduLink.Protocols.Ads
         private BeckhoffAdsClient _adsClient;
         private AdsDeviceStateSnapshot _deviceState;
         private int _transportLost;
+        private bool _is_restoring;
 
         /// <summary>使用常用参数快速创建 TwinCAT ADS 客户端；高级配置仍可使用 Options 构造函数。</summary>
         public static AdsClient Create(
@@ -99,7 +100,8 @@ namespace InduLink.Protocols.Ads
             {
                 lock (_clientSync)
                 {
-                    return _adsClient != null && _adsClient.IsConnected && Volatile.Read(ref _transportLost) == 0;
+                    return !_is_restoring && _adsClient != null &&
+                        _adsClient.IsConnected && _transportLost == 0;
                 }
             }
         }
