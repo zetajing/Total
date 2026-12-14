@@ -14,7 +14,7 @@ using NUnit.Framework;
 namespace InduLink.Tests
 {
     [TestFixture]
-    public sealed class LifecycleStabilityTests
+    public sealed partial class LifecycleStabilityTests
     {
         [Test]
         public async Task DeviceHost_CancelledStartRollsBackAndCanStartAgain()
