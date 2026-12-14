@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
 using InduLink.Diagnostics;
+using InduLink.Exceptions;
 using InduLink.Runtime.Configuration;
 
 namespace InduLink.Runtime
@@ -77,6 +78,24 @@ namespace InduLink.Runtime
                 return true;
             value = default;
             return false;
+        }
+
+        /// <summary>优先使用有效样本，未命中时同一连接的同一点位只刷新一次。</summary>
+        public async Task<TValue> ReadCachedOrRefreshAsync<TValue>(
+            string name, TimeSpan max_age, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            if (max_age <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(max_age));
+            var tag = Device.Tags.Get(name);
+            var samples = _samples;
+            if (samples == null || !IsStarted || !Device.Client.IsConnected)
+                throw new InduLinkConnectionException("设备未连接或订阅未就绪。");
+
+            var value = await samples.ReadOrRefreshAsync<TValue>(Device, tag, max_age, token)
+                .ConfigureAwait(false);
+            if (!ReferenceEquals(_samples, samples) || !IsStarted || !Device.Client.IsConnected)
+                throw new InduLinkConnectionException("刷新期间连接已切换。");
+            return value;
         }
 
         /// <summary>按点位名称读取原始数据值。</summary>
@@ -385,7 +404,8 @@ namespace InduLink.Runtime
                 CreateReadRequests(),
                 TimeSpan.FromMilliseconds(_config.Runtime.PollingIntervalMilliseconds),
                 _config.Runtime.ReportOnChangeOnly);
-            var samples = new DeviceSampleCache(Device.Client.Kind, Device.Tags.Tags);
+            var samples = new DeviceSampleCache(
+                Device.Client.Kind, Device.Tags.Tags, lifetime: _runCancellation.Token);
             _samples = samples;
             _subscriptionId = await Device.Client.SubscribeAsync(
                 request, (_, args) => OnSubscriptionReceived(samples, args), token)

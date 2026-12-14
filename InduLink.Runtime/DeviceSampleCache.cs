@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using InduLink.Abstractions;
+using InduLink.Exceptions;
 
 namespace InduLink.Runtime;
 
@@ -9,6 +12,15 @@ internal sealed class DeviceSampleCache
     private readonly record struct Sample(
         DataType Type, object Value, DateTimeOffset Timestamp, TimeSpan InitialAge, long Received);
 
+    private sealed class Refresh
+    {
+        public bool HasNotification { get; set; }
+        public TaskCompletionSource<bool> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly Dictionary<string, Refresh> _pending;
+    private readonly CancellationToken _lifetime;
     private readonly TimeProvider _clock;
     private readonly Dictionary<string, Sample> _samples;
     private readonly Dictionary<string, InduLinkTag> _tags =
@@ -16,9 +28,12 @@ internal sealed class DeviceSampleCache
     private readonly object _sync = new();
 
     public DeviceSampleCache(
-        ProtocolKind protocol, IEnumerable<InduLinkTag> tags, TimeProvider clock = null)
+        ProtocolKind protocol, IEnumerable<InduLinkTag> tags, TimeProvider clock = null,
+        CancellationToken lifetime = default)
     {
         _clock = clock ?? TimeProvider.System;
+        _lifetime = lifetime;
+        _pending = new Dictionary<string, Refresh>(ProtocolAddressComparer.ForProtocol(protocol));
         _samples = new Dictionary<string, Sample>(ProtocolAddressComparer.ForProtocol(protocol));
         foreach (var tag in tags)
         {
@@ -36,6 +51,8 @@ internal sealed class DeviceSampleCache
             foreach (var sample in values)
             {
                 // 原生订阅可能仅推送一个变化点，不能用下标匹配整张点表。
+                if (_pending.TryGetValue(sample.Address, out var refresh))
+                    refresh.HasNotification = true;
                 var age = now - sample.Timestamp;
                 if (age < TimeSpan.Zero || sample.Quality != QualityStatus.Good)
                 {
@@ -48,6 +65,57 @@ internal sealed class DeviceSampleCache
                 _samples[sample.Address] = new Sample(
                     sample.DataType, value, sample.Timestamp, age, received);
             }
+        }
+    }
+
+    public async Task<TValue> ReadOrRefreshAsync<TValue>(
+        InduLinkConfiguredClient device, InduLinkTag tag, TimeSpan max_age, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Refresh refresh;
+        bool is_owner;
+        lock (_sync)
+        {
+            if (TryGetFresh(tag.Name, max_age, out TValue cached)) return cached;
+            is_owner = !_pending.TryGetValue(tag.Address, out refresh);
+            if (is_owner)
+            {
+                refresh = new Refresh();
+                _pending.Add(tag.Address, refresh);
+            }
+        }
+
+        // 调用方只取消自己的等待，底层读取归本次宿主运行周期所有。
+        if (is_owner) _ = RefreshAsync(device, tag, refresh);
+        await refresh.Completion.Task.WaitAsync(token).ConfigureAwait(false);
+        if (TryGetFresh(tag.Name, max_age, out TValue value)) return value;
+        throw new InduLinkProtocolException($"点位 {tag.Name} 刷新后质量、时效或类型不符合要求。");
+    }
+
+    private async Task RefreshAsync(
+        InduLinkConfiguredClient device, InduLinkTag tag, Refresh refresh)
+    {
+        try
+        {
+            var result = await device.ReadAsync(tag.Name, _lifetime).ConfigureAwait(false);
+            lock (_sync)
+            {
+                // 订阅在等待期间已更新时，以通知为准，坏质量也不能被迟到结果覆盖。
+                if (!refresh.HasNotification) Update(new[] { result });
+                _pending.Remove(tag.Address);
+            }
+            refresh.Completion.TrySetResult(true);
+        }
+        catch (OperationCanceledException error)
+        {
+            lock (_sync) _pending.Remove(tag.Address);
+            refresh.Completion.TrySetCanceled(error.CancellationToken);
+        }
+        catch (Exception error)
+        {
+            lock (_sync) _pending.Remove(tag.Address);
+            refresh.Completion.TrySetException(error);
+            _ = refresh.Completion.Task.Exception;
         }
     }
 

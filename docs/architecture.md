@@ -199,6 +199,20 @@ if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
 初始传输耗时计入有效期。断线或超过有效期均返回 false。只在变化时通知的订阅可能因数值长期不变而过期。
 显示持续新鲜度时使用周期上报。事件处理器逐个隔离异常，耗时业务仍须自行移出回调。
 
+### 按需共享刷新
+
+只在允许使用缓存的显示场景调用以下接口。max_age 必须大于零，返回类型须匹配点位。
+
+~~~csharp
+var speed = await device.ReadCachedOrRefreshAsync<short>(
+    "Speed", TimeSpan.FromSeconds(1), token);
+~~~
+
+同一连接的同一点位只发起一次并发刷新。某个页面取消等待不影响其他页面。
+等待期间若收到订阅通知，以通知为准，质量异常不会被迟到读取覆盖。
+每个调用方分别检查自己的有效期。失效或类型不匹配会抛出异常。
+刷新不会生成额外订阅事件。需主动请求设备时继续使用 ReadAsync。
+
 ### 设备状态
 
 界面通过 device.GetMonitoringSnapshot().State 获取设备运行状态。判定顺序如下。

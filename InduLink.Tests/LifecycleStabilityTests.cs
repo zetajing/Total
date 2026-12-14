@@ -338,6 +338,80 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task RejectRefreshFromPreviousHostRun()
+        {
+            const string DEVICE = "refresh";
+            const string TAG = "Value";
+            var directory = CreatePointDirectory();
+            var gate = new TaskCompletionSource<DataValue>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var client = new LifecycleClient(DEVICE) { PendingRead = gate.Task };
+                using var host = new InduLinkDeviceHost(Config(Device(DEVICE)),
+                    directory, _ => client);
+                await host.StartAsync();
+                var device = host.Get(DEVICE);
+                var age = TimeSpan.FromMinutes(1);
+                var previous = device.ReadCachedOrRefreshAsync<int>(TAG, age);
+                await host.StopAsync();
+                await host.StartAsync();
+
+                // 旧驱动忽略停止令牌并正常返回时也不得把数据带入新连接。
+                gate.SetResult(GoodValue());
+                Assert.ThrowsAsync<InduLink.Exceptions.InduLinkConnectionException>(() => previous);
+                Assert.That(device.TryGetFresh<int>(TAG, age, out _), Is.False);
+                Assert.That(await device.ReadCachedOrRefreshAsync<int>(TAG, age), Is.EqualTo(1));
+                Assert.That(client.ReadCalls, Is.EqualTo(2));
+            }
+            finally
+            {
+                gate.TrySetResult(GoodValue());
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ShareRefreshAndPreferConcurrentNotification(bool has_notification)
+        {
+            const string DEVICE = "refresh";
+            const string TAG = "Value";
+            const int UPDATED = 42;
+            var directory = CreatePointDirectory();
+            var gate = new TaskCompletionSource<DataValue>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var client = new LifecycleClient(DEVICE) { PendingRead = gate.Task };
+                using var host = new InduLinkDeviceHost(Config(Device(DEVICE)),
+                    directory, _ => client);
+                await host.StartAsync();
+                var device = host.Get(DEVICE);
+                var age = TimeSpan.FromMinutes(1);
+                using var stop = new CancellationTokenSource();
+                var first = device.ReadCachedOrRefreshAsync<int>(TAG, age, stop.Token);
+                var second = device.ReadCachedOrRefreshAsync<int>(TAG.ToLowerInvariant(), age);
+                stop.Cancel();
+                Assert.CatchAsync<OperationCanceledException>(() => first);
+                if (has_notification)
+                    client.Publish(new DataValue("D0", DataType.Int16, UPDATED, null,
+                        QualityStatus.Good, DateTimeOffset.UtcNow, null));
+                gate.SetResult(GoodValue());
+                var expected = has_notification ? UPDATED : 1;
+                Assert.That(await second, Is.EqualTo(expected));
+                Assert.That(await device.ReadCachedOrRefreshAsync<int>(TAG, age),
+                    Is.EqualTo(expected));
+                Assert.That(client.ReadCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                gate.TrySetResult(GoodValue());
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
         public async Task ReportDeviceStateDuringStartAndStop()
         {
             const string DEVICE = "status";
@@ -667,9 +741,13 @@ namespace InduLink.Tests
                 return DisconnectGate;
             }
 
+            public Task<DataValue> PendingRead { get; init; }
+            public int ReadCalls { get; private set; }
+
             public Task<DataValue> ReadAsync(ReadRequest request, CancellationToken cancellationToken)
             {
-                return Task.FromResult(GoodValue());
+                ReadCalls++;
+                return PendingRead ?? Task.FromResult(GoodValue());
             }
 
             public Task<BatchReadResult> ReadManyAsync(IReadOnlyCollection<ReadRequest> requests, CancellationToken cancellationToken)
