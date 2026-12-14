@@ -17,7 +17,7 @@ namespace InduLink.Protocols.Modbus
                 return new BatchSplitPlan(Kind, BatchOperationKind.Read, new BatchRequestGroup[0], 0);
 
             var parsedItems = BuildReadItems(requests);
-            var groups = BuildReadPlanGroups(parsedItems);
+            var groups = BuildReadPlanGroups(GroupReads(parsedItems));
             return new BatchSplitPlan(Kind, BatchOperationKind.Read, groups, requests.Count);
         }
 
@@ -68,28 +68,31 @@ namespace InduLink.Protocols.Modbus
                 .ToList();
         }
 
-        private List<BatchRequestGroup> BuildReadPlanGroups(IReadOnlyCollection<MergeItem> parsedItems)
+        private static List<List<MergeItem>> GroupReads(IReadOnlyCollection<MergeItem> items)
         {
-            var planGroups = new List<BatchRequestGroup>();
-            var sequence = 0;
-            foreach (var areaGroup in parsedItems.GroupBy(x => x.Address.Area))
+            // 规划和实际读取复用同一批次，避免日志描述与执行范围不一致。
+            var batches = new List<List<MergeItem>>();
+            foreach (var group in items.GroupBy(item => item.Address.Area))
             {
-                var sortedItems = areaGroup.OrderBy(x => x.Address.ZeroBasedAddress).ToList();
-                var mergedBatches = MergeContiguous(sortedItems);
-                foreach (var batch in mergedBatches)
-                {
-                    var startAddr = (int)batch[0].Address.ZeroBasedAddress;
-                    var endAddressExclusive = batch.Max(item => (int)item.Address.ZeroBasedAddress + item.Norm.Length);
-                    planGroups.Add(BatchRequestGroup.ForRead(
-                        sequence++,
-                        areaGroup.Key.ToString(),
-                        startAddr,
-                        endAddressExclusive - 1,
-                        GetCommonDataType(batch),
-                        batch.Select(item => item.Request).ToList()));
-                }
+                var sorted = group.OrderBy(item => item.Address.ZeroBasedAddress).ToList();
+                batches.AddRange(MergeContiguous(sorted));
             }
-            return planGroups;
+            return batches;
+        }
+
+        private static List<BatchRequestGroup> BuildReadPlanGroups(
+            List<List<MergeItem>> batches)
+        {
+            var groups = new List<BatchRequestGroup>(batches.Count);
+            foreach (var batch in batches)
+            {
+                var first = batch[0].Address;
+                var end = batch.Max(item => item.Address.ZeroBasedAddress + item.Norm.Length);
+                groups.Add(BatchRequestGroup.ForRead(
+                    groups.Count, first.Area.ToString(), first.ZeroBasedAddress, end - 1,
+                    GetCommonDataType(batch), batch.Select(item => item.Request).ToList()));
+            }
+            return groups;
         }
 
         private static DataType? GetCommonDataType(IReadOnlyCollection<MergeItem> batch)

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using InduLink.Abstractions;
 using InduLink.Exceptions;
 
@@ -111,6 +112,7 @@ namespace InduLink.Protocols.Modbus
     public sealed class ModbusAddressParser : IAddressParser, IAddressParser<ModbusAddress>
     {
         private readonly IModbusDeviceProfile _deviceProfile;
+        private readonly ConditionalWeakTable<string, ModbusAddress> _parsed_addresses;
 
         /// <summary>
         /// 使用指定的设备配置文件初始化 <see cref="ModbusAddressParser"/> 的新实例。
@@ -118,6 +120,10 @@ namespace InduLink.Protocols.Modbus
         public ModbusAddressParser(IModbusDeviceProfile deviceProfile = null)
         {
             _deviceProfile = deviceProfile ?? ModbusDeviceProfiles.InovanceEasyPlc;
+            // 只有固定映射可以复用。自定义和 JSON 配置仍按当前规则逐次解析。
+            if (_deviceProfile is GenericModbusProfile or InovanceEasyPlcModbusProfile
+                or MitsubishiModbusTcpProfile)
+                _parsed_addresses = new();
         }
 
         /// <summary>
@@ -143,6 +149,14 @@ namespace InduLink.Protocols.Modbus
                 throw new InduLinkAddressParseException("Address is required.");
             }
 
+            // 周期轮询重复使用同一个地址对象；弱键让已删除的点位随调用方一起释放。
+            if (_parsed_addresses == null) return ParseAddress(address);
+            if (_parsed_addresses.TryGetValue(address, out var parsed)) return parsed;
+            return _parsed_addresses.GetValue(address, ParseAddress);
+        }
+
+        private ModbusAddress ParseAddress(string address)
+        {
             var parsed = _deviceProfile.ParseAddress(address);
             if (parsed == null)
             {

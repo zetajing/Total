@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
+using InduLink.Diagnostics;
 using InduLink.Runtime.Diagnostics;
 using InduLink.Exceptions;
 using InduLink.Protocols.Common;
@@ -21,29 +22,34 @@ namespace InduLink.Protocols.Modbus
             EnsureConnected();
             var values = new DataValue[requests.Count];
             var elapsed = Stopwatch.StartNew();
-            var items = BuildReadItems(requests);
-            var plan = new BatchSplitPlan(
-                Kind, BatchOperationKind.Read, BuildReadPlanGroups(items), requests.Count);
-            Logger.Info(BatchPlanDiagnostics.FormatSummary(READ_SOURCE, DeviceId, plan));
-            if (Logger.IsTraceEnabled)
+            var batches = GroupReads(BuildReadItems(requests));
+            BatchSplitPlan plan = null;
+            if (Logger is not NullInduLinkLogger)
             {
-                foreach (var part in plan.Groups)
-                    Logger.Trace(BatchPlanDiagnostics.FormatGroup(READ_SOURCE, DeviceId, plan, part));
+                var groups = BuildReadPlanGroups(batches);
+                plan = new BatchSplitPlan(Kind, BatchOperationKind.Read, groups, requests.Count);
+                Logger.Info(BatchPlanDiagnostics.FormatSummary(READ_SOURCE, DeviceId, plan));
+                if (Logger.IsTraceEnabled)
+                    LogReadGroups(plan);
             }
 
-            foreach (var group in items.GroupBy(item => item.Address.Area))
+            foreach (var batch in batches)
             {
-                var sorted = group.OrderBy(item => item.Address.ZeroBasedAddress).ToList();
-                foreach (var batch in MergeContiguous(sorted))
-                {
-                    var read = ReadAndFillBatchAsync(group.Key, batch, values, cancellationToken);
-                    await read.ConfigureAwait(false);
-                }
+                var area = batch[0].Address.Area;
+                var read = ReadAndFillBatchAsync(area, batch, values, cancellationToken);
+                await read.ConfigureAwait(false);
             }
 
-            Logger.Info(BatchPlanDiagnostics.FormatSummary(
-                READ_SOURCE, DeviceId, plan, elapsed.ElapsedMilliseconds));
+            if (plan != null)
+                Logger.Info(BatchPlanDiagnostics.FormatSummary(
+                    READ_SOURCE, DeviceId, plan, elapsed.ElapsedMilliseconds));
             return new BatchReadResult(values);
+        }
+
+        private void LogReadGroups(BatchSplitPlan plan)
+        {
+            foreach (var part in plan.Groups)
+                Logger.Trace(BatchPlanDiagnostics.FormatGroup(READ_SOURCE, DeviceId, plan, part));
         }
 
         private async Task ReadAndFillBatchAsync(
@@ -78,6 +84,8 @@ namespace InduLink.Protocols.Modbus
             }
             else throw new InduLinkProtocolException("Unsupported Modbus area.");
 
+            // 空日志无需为每个点位构造地址数组和诊断字符串。
+            if (Logger is NullInduLinkLogger) return;
             Logger.Info(BatchPlanDiagnostics.FormatExecutedGroup(
                 READ_SOURCE, DeviceId, Kind, BatchOperationKind.Read, batch.Count,
                 area.ToString(), start, length, elapsed.ElapsedMilliseconds,

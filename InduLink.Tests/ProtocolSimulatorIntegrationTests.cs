@@ -23,6 +23,37 @@ namespace InduLink.Tests
     public sealed class ProtocolSimulatorIntegrationTests
     {
         [Test]
+        public async Task ReadUpdatedModbusValuesWithReusedRequests()
+        {
+            const string DEVICE = "modbus";
+            const string FIRST = "HR0";
+            const string SECOND = "HR1";
+            const short INITIAL = 7;
+            const short UPDATED = 42;
+            var points = new[]
+            {
+                new SimulationPoint(FIRST, DataType.Int16, INITIAL.ToString()),
+                new SimulationPoint(SECOND, DataType.Int16, "1")
+            };
+            await using var simulator = new ModbusTcpSimulator(points, port: 0);
+            await simulator.StartAsync();
+            using var client = ModbusClient(simulator.Port);
+            await client.ConnectAsync();
+            var first = new ReadRequest(DEVICE, FIRST, DataType.Int16);
+            var second = new ReadRequest(DEVICE, SECOND, DataType.Int16);
+            var requests = new[] { second, first, second };
+            var before = await client.ReadManyAsync(requests, CancellationToken.None);
+            Assert.That(before.Values[1].Value, Is.EqualTo(INITIAL));
+
+            // 复用地址解析结果时仍要重新取值，并按原顺序回填重复请求。
+            simulator.SetValue(FIRST, UPDATED.ToString());
+            var after = await client.ReadManyAsync(requests, CancellationToken.None);
+            Assert.That(after.Values[0].Value, Is.EqualTo(1));
+            Assert.That(after.Values[1].Value, Is.EqualTo(UPDATED));
+            Assert.That(after.Values[2].Value, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task ModbusAllAreasAndNumericWidthsRoundTripAndRestartReleasesPort()
         {
             var points = new[]
