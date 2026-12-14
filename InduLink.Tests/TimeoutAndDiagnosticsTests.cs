@@ -135,9 +135,33 @@ namespace InduLink.Tests
             }
         }
 
+        [Test]
+        public void CheckConcurrentDiagnosticsRemainConsistent()
+        {
+            const int ITERATIONS = 10000;
+            const int TIMEOUT_MS = 500;
+            using var client = new DelayedClient(TIMEOUT_MS, 0);
+            Parallel.For(0, ITERATIONS, i =>
+            {
+                // 并发更新成功与失败计数，同时读取快照，捕获半次更新。
+                client.AddSample(i % 2 == 0);
+                var stats = client.GetDiagnosticSnapshot();
+                Assert.AreEqual(stats.TotalOperations,
+                    stats.SuccessfulOperations + stats.FailedOperations);
+                Assert.AreEqual(stats.TimeoutCount, stats.FailedOperations);
+            });
+            Assert.AreEqual(ITERATIONS, client.GetDiagnosticSnapshot().TotalOperations);
+        }
+
         private sealed class DelayedClient : InduLinkClientBase
         {
             private readonly int _delay;
+            public void AddSample(bool is_success)
+            {
+                if (is_success) RecordSuccess();
+                else RecordFailure(new InduLinkTimeoutException("simulated timeout"));
+            }
+
             public DelayedClient(int operationTimeoutMilliseconds, int delay)
                 : base("test", ProtocolKind.TcpSocket, new PollingScheduler(), NullInduLinkLogger.Instance, operationTimeoutMilliseconds) { _delay = delay; }
             public override bool IsConnected { get { return true; } }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,19 +16,7 @@ namespace InduLink.Runtime
 
         protected void RecordSuccess(long elapsedMilliseconds = 0)
         {
-            Interlocked.Increment(ref _totalOperations);
-            Interlocked.Increment(ref _successfulOperations);
-            Interlocked.Exchange(ref _lastOperationElapsedMilliseconds, elapsedMilliseconds);
-
-            lock (_diagnosticSync)
-            {
-                _lastFailureCategory = InduLinkFailureCategory.None;
-                _lastOperationUtc = DateTimeOffset.UtcNow;
-                _lastSuccessUtc = _lastOperationUtc;
-                Interlocked.Exchange(ref _consecutiveFailures, 0);
-                _lastError = null;
-                _status = IsConnected ? ConnectionStatus.Connected : _status;
-            }
+            _diagnostics.RecordSuccess(elapsedMilliseconds, IsConnected);
         }
 
         protected void RecordFailure(Exception ex)
@@ -63,114 +50,32 @@ namespace InduLink.Runtime
             var goodCount = result.Values.Count(x => x.Quality == QualityStatus.Good);
             if (goodCount > 0)
             {
-                Interlocked.Increment(ref _totalOperations);
-                Interlocked.Increment(ref _successfulOperations);
-                Interlocked.Exchange(ref _lastOperationElapsedMilliseconds, elapsedMilliseconds);
-                lock (_diagnosticSync)
-                {
-                    _lastOperationUtc = DateTimeOffset.UtcNow;
-                    _lastFailureCategory = InduLinkFailureCategory.None;
-                }
+                bool is_partial = goodCount < result.Values.Count;
+                _diagnostics.RecordSuccess(elapsedMilliseconds, IsConnected, is_partial);
+                return;
+            }
 
-                lock (_diagnosticSync)
-                {
-                    _lastSuccessUtc = DateTimeOffset.UtcNow;
-                    _status = IsConnected ? ConnectionStatus.Connected : _status;
-                    if (goodCount == result.Values.Count)
-                    {
-                        Interlocked.Exchange(ref _consecutiveFailures, 0);
-                        _lastError = null;
-                    }
-                    else
-                    {
-                        Interlocked.Increment(ref _consecutiveFailures);
-                        _lastError = "Batch read completed with partial bad quality values.";
-                    }
-                }
-            }
-            else
-            {
-                RecordFailure(new InduLinkCommunicationException("Batch read returned only bad quality values."), false, elapsedMilliseconds);
-            }
+            var error = new InduLinkCommunicationException(
+                "Batch read returned only bad quality values.");
+            RecordFailure(error, false, elapsedMilliseconds);
         }
 
-        private void RecordFailure(Exception ex, bool connectionFailure, long elapsedMilliseconds = 0)
+        private void RecordFailure(Exception error, bool is_connection_failure, long elapsed_ms = 0)
         {
-            Interlocked.Increment(ref _totalOperations);
-            Interlocked.Increment(ref _failedOperations);
-            if (IsTimeoutFailure(ex))
-            {
-                Interlocked.Increment(ref _timeoutCount);
-            }
-
-            Interlocked.Exchange(ref _lastOperationElapsedMilliseconds, elapsedMilliseconds);
-            lock (_diagnosticSync)
-            {
-                _lastFailureCategory = ClassifyFailure(ex);
-                _lastOperationUtc = DateTimeOffset.UtcNow;
-                Interlocked.Increment(ref _consecutiveFailures);
-                _lastError = ex?.Message;
-                if (connectionFailure)
-                {
-                    _status = ConnectionStatus.Faulted;
-                }
-            }
-
-            _logger.Error(string.Format("Operation failed | Device={0} | Protocol={1}", DeviceId, Kind), ex);
+            _diagnostics.RecordFailure(error, is_connection_failure, elapsed_ms);
+            _logger.Error($"Operation failed | Device={DeviceId} | Protocol={Kind}", error);
         }
 
         public InduLinkDiagnosticSnapshot GetDiagnosticSnapshot()
         {
-            lock (_diagnosticSync)
-            {
-                return new InduLinkDiagnosticSnapshot(
-                    DeviceId,
-                    Kind,
-                    Interlocked.Read(ref _totalOperations),
-                    Interlocked.Read(ref _successfulOperations),
-                    Interlocked.Read(ref _failedOperations),
-                    Interlocked.Read(ref _timeoutCount),
-                    Volatile.Read(ref _consecutiveFailures),
-                    Interlocked.Read(ref _lastOperationElapsedMilliseconds),
-                    _lastFailureCategory,
-                    _lastError,
-                    _lastOperationUtc,
-                    Interlocked.Read(ref _serialPortOpenFailureCount),
-                    Interlocked.Read(ref _responseTimeoutCount),
-                    Interlocked.Read(ref _frameErrorCount))
-                {
-                    WaitingOperations = Volatile.Read(ref _waiting_operations),
-                    QueueTimeoutCount = Interlocked.Read(ref _queue_timeout_count)
-                };
-            }
+            return _diagnostics.GetSnapshot(DeviceId, Kind, Volatile.Read(ref _waiting_operations));
         }
 
-        protected void RecordSerialPortOpenFailure()
-        {
-            Interlocked.Increment(ref _serialPortOpenFailureCount);
-        }
+        protected void RecordSerialPortOpenFailure() => _diagnostics.RecordSerialPortOpenFailure();
 
-        protected void RecordResponseTimeout()
-        {
-            Interlocked.Increment(ref _responseTimeoutCount);
-        }
+        protected void RecordResponseTimeout() => _diagnostics.RecordResponseTimeout();
 
-        protected void RecordFrameError()
-        {
-            Interlocked.Increment(ref _frameErrorCount);
-        }
-
-        private static InduLinkFailureCategory ClassifyFailure(Exception ex)
-        {
-            if (ex == null) return InduLinkFailureCategory.Unknown;
-            if (ex is InduLinkTimeoutException || ex is TimeoutException) return InduLinkFailureCategory.Timeout;
-            if (ex is InduLinkAddressParseException) return InduLinkFailureCategory.Address;
-            if (ex is InduLinkDataConversionException) return InduLinkFailureCategory.DataConversion;
-            if (ex is InduLinkWriteUncertainException) return InduLinkFailureCategory.Connection;
-            if (ex is InduLinkProtocolException) return InduLinkFailureCategory.Protocol;
-            if (ex is InduLinkConnectionException || ex is System.IO.IOException || ex is System.Net.Sockets.SocketException) return InduLinkFailureCategory.Connection;
-            return ex.InnerException == null ? InduLinkFailureCategory.Unknown : ClassifyFailure(ex.InnerException);
-        }
+        protected void RecordFrameError() => _diagnostics.RecordFrameError();
 
         private static bool IsConnectionFailure(Exception ex)
         {
@@ -181,12 +86,6 @@ namespace InduLink.Runtime
                    ex is System.IO.IOException ||
                    ex is System.Net.Sockets.SocketException ||
                    IsConnectionFailure(ex.InnerException);
-        }
-
-        private static bool IsTimeoutFailure(Exception ex)
-        {
-            if (ex == null) return false;
-            return ex is InduLinkTimeoutException || ex is TimeoutException || IsTimeoutFailure(ex.InnerException);
         }
 
         private static bool IsWriteOutcomeUncertain(Exception ex)
@@ -353,10 +252,7 @@ namespace InduLink.Runtime
             try
             {
                 DisposeCore();
-                lock (_diagnosticSync)
-                {
-                    _status = ConnectionStatus.Disconnected;
-                }
+                _diagnostics.SetStatus(ConnectionStatus.Disconnected);
             }
             finally
             {
@@ -372,10 +268,7 @@ namespace InduLink.Runtime
                 try
                 {
                     DisposeCore();
-                    lock (_diagnosticSync)
-                    {
-                        _status = ConnectionStatus.Disconnected;
-                    }
+                    _diagnostics.SetStatus(ConnectionStatus.Disconnected);
                 }
                 finally
                 {

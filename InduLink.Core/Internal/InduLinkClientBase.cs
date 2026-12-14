@@ -16,24 +16,9 @@ namespace InduLink.Runtime
         private readonly SemaphoreSlim _operationLock = new SemaphoreSlim(1, 1);
         private readonly IPollingScheduler _pollingScheduler;
         private readonly IInduLinkLogger _logger;
-        private DateTimeOffset? _lastSuccessUtc;
-        private int _consecutiveFailures;
-        private string _lastError;
-        private ConnectionStatus _status;
+        private readonly ClientDiagnostics _diagnostics = new();
         private int _disposed;
         private readonly TimeSpan _defaultOperationTimeout;
-        private readonly object _diagnosticSync = new object();
-        private long _totalOperations;
-        private long _successfulOperations;
-        private long _failedOperations;
-        private long _timeoutCount;
-        private long _lastOperationElapsedMilliseconds;
-        private InduLinkFailureCategory _lastFailureCategory;
-        private DateTimeOffset? _lastOperationUtc;
-        private long _serialPortOpenFailureCount;
-        private long _responseTimeoutCount;
-        private long _frameErrorCount;
-
         protected InduLinkClientBase(string deviceId, ProtocolKind kind, IPollingScheduler pollingScheduler, IInduLinkLogger logger, int operationTimeoutMilliseconds = 5000)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) throw new ArgumentException("Device ID cannot be null or empty.", nameof(deviceId));
@@ -41,7 +26,6 @@ namespace InduLink.Runtime
             Kind = kind;
             _pollingScheduler = pollingScheduler ?? throw new ArgumentNullException(nameof(pollingScheduler));
             _logger = logger ?? NullInduLinkLogger.Instance;
-            _status = ConnectionStatus.Disconnected;
             if (operationTimeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(operationTimeoutMilliseconds));
             _defaultOperationTimeout = TimeSpan.FromMilliseconds(operationTimeoutMilliseconds);
         }
@@ -68,10 +52,7 @@ namespace InduLink.Runtime
             try
             {
                 ThrowIfDisposed();
-                lock (_diagnosticSync)
-                {
-                    _status = ConnectionStatus.Connecting;
-                }
+                _diagnostics.SetStatus(ConnectionStatus.Connecting);
                 _logger.Info(string.Format("CONNECT begin | Device={0} | Protocol={1}", DeviceId, Kind));
                 await ConnectCoreAsync(cancellationToken).ConfigureAwait(false);
                 RecordSuccess(stopwatch.ElapsedMilliseconds);
@@ -95,10 +76,7 @@ namespace InduLink.Runtime
             {
                 ThrowIfDisposed();
                 await DisconnectCoreAsync(cancellationToken).ConfigureAwait(false);
-                lock (_diagnosticSync)
-                {
-                    _status = ConnectionStatus.Disconnected;
-                }
+                _diagnostics.SetStatus(ConnectionStatus.Disconnected);
             }
             finally
             {
@@ -154,17 +132,7 @@ namespace InduLink.Runtime
             }
         }
 
-        public HealthSnapshot GetHealth()
-        {
-            lock (_diagnosticSync)
-            {
-                return new HealthSnapshot(
-                    _status,
-                    _lastSuccessUtc,
-                    Volatile.Read(ref _consecutiveFailures),
-                    _lastError);
-            }
-        }
+        public HealthSnapshot GetHealth() => _diagnostics.GetHealth();
 
         protected abstract Task ConnectCoreAsync(CancellationToken cancellationToken);
         protected abstract Task DisconnectCoreAsync(CancellationToken cancellationToken);

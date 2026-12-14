@@ -13,7 +13,6 @@ namespace InduLink.Runtime
     public abstract partial class InduLinkClientBase
     {
         private int _waiting_operations;
-        private long _queue_timeout_count;
         private const string QUEUE_TIMEOUT = "Operation expired in queue before dispatch.";
         private const string UNKNOWN_WRITE =
             "Industrial write outcome is unknown; the write was not replayed.";
@@ -99,7 +98,6 @@ namespace InduLink.Runtime
             if (remaining == TimeSpan.Zero)
             {
                 // 排队过期不应关闭另一个请求仍在使用的连接。
-                Interlocked.Increment(ref _queue_timeout_count);
                 var error = new InduLinkQueueTimeoutException(QUEUE_TIMEOUT);
                 RecordFailure(error, false, elapsed.ElapsedMilliseconds);
             }
