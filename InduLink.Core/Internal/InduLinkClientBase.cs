@@ -105,10 +105,15 @@ namespace InduLink.Runtime
             await _pollingScheduler.UnsubscribeAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
         }
 
-        protected Task ExecuteExclusiveAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+        protected Task ExecuteExclusiveAsync(
+            Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
         {
-            if (operation == null) throw new ArgumentNullException(nameof(operation));
-            return ExecuteExclusiveAsync<object>(async token => { await operation(token).ConfigureAwait(false); return null; }, cancellationToken);
+            ArgumentNullException.ThrowIfNull(operation);
+            return ExecuteExclusiveAsync<object>(async token =>
+            {
+                await operation(token).ConfigureAwait(false);
+                return null;
+            }, cancellationToken);
         }
 
         protected Task<TResult> ExecuteExclusiveAsync<TResult>(

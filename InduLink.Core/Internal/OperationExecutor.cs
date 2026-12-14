@@ -29,7 +29,7 @@ internal sealed class OperationExecutor
     public Task<bool> WaitAsync(TimeSpan timeout) => _gate.WaitAsync(timeout);
     public void Release() => _gate.Release();
 
-    public void ReleaseAfterCancellation(Task pending, string operation)
+    public void ReleaseAfterDriverTask(Task pending, string operation)
     {
         // 调用方停止等待时，底层驱动可能还占用同一条连接。
         if (pending == null)

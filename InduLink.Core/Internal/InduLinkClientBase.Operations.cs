@@ -49,10 +49,8 @@ namespace InduLink.Runtime
             var elapsed = Stopwatch.StartNew();
             var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
             if (timeout == TimeSpan.Zero)
-            {
-                if (bad == null) throw new InduLinkQueueTimeoutException(QUEUE_TIMEOUT);
-                return bad(request, QUEUE_TIMEOUT);
-            }
+                return bad == null ? throw new InduLinkQueueTimeoutException(QUEUE_TIMEOUT)
+                    : bad(request, QUEUE_TIMEOUT);
             Task<TResult> pending = null;
             bool can_release = true;
             try
@@ -69,14 +67,10 @@ namespace InduLink.Runtime
             }
             catch (OperationCanceledException)
             {
-                bool is_cancelled = token.IsCancellationRequested;
-                if (!is_cancelled) HandleOperationTimeoutSafely();
                 can_release = false;
-                if (is_cancelled) throw;
-                var error = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
-                RecordFailure(error, true, elapsed.ElapsedMilliseconds);
-                if (bad == null) throw error;
-                return bad(request, error.Message);
+                if (token.IsCancellationRequested) throw;
+                var error = HandleReadTimeout(name, elapsed.ElapsedMilliseconds);
+                return bad == null ? throw error : bad(request, error.Message);
             }
             catch (Exception error) when (error is not ObjectDisposedException || pending != null)
             {
@@ -86,9 +80,16 @@ namespace InduLink.Runtime
             }
             finally
             {
-                if (can_release) _operations.Release();
-                else _operations.ReleaseAfterCancellation(pending, name);
+                _operations.ReleaseAfterDriverTask(can_release ? null : pending, name);
             }
+        }
+
+        private InduLinkTimeoutException HandleReadTimeout(string name, long elapsed_ms)
+        {
+            HandleOperationTimeoutSafely();
+            var error = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
+            RecordFailure(error, true, elapsed_ms);
+            return error;
         }
 
         private async ValueTask<TimeSpan> AcquireOperationAsync(
@@ -147,8 +148,8 @@ namespace InduLink.Runtime
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                HandleOperationTimeoutSafely();
                 can_release = false;
+                HandleOperationTimeoutSafely();
                 var cause = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
                 var error = new InduLinkWriteUncertainException(UNKNOWN_WRITE, cause);
                 RecordFailure(error, true, elapsed.ElapsedMilliseconds);
@@ -165,8 +166,7 @@ namespace InduLink.Runtime
             }
             finally
             {
-                if (can_release) _operations.Release();
-                else _operations.ReleaseAfterCancellation(pending, name);
+                _operations.ReleaseAfterDriverTask(can_release ? null : pending, name);
             }
         }
 
