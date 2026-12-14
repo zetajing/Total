@@ -371,6 +371,33 @@ namespace InduLink.Tests
             }
         }
 
+        [Test]
+        public async Task CheckRepeatedHostLifecycle()
+        {
+            const string DEVICE = "device";
+            const int CYCLES = 1000;
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(DEVICE);
+                var config = Config(Device(DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                for (int i = 0; i < CYCLES; i++)
+                {
+                    await host.StartAsync();
+                    Assert.IsTrue(client.IsConnected);
+                    // 两个关闭请求应共享清理任务，不能重复退订。
+                    await Task.WhenAll(host.StopAsync(), host.StopAsync());
+                    Assert.IsFalse(client.IsConnected);
+                }
+                Assert.AreEqual(CYCLES, client.UnsubscribeCalls);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         private sealed class LifecycleClient : IInduLinkClient, IHostedReconnectClient
         {
             private EventHandler<SubscriptionEvent> _handler;

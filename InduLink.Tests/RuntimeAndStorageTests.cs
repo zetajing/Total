@@ -207,6 +207,25 @@ namespace InduLink.Tests
             return new DataValue(address, DataType.Int16, value, null, QualityStatus.Good, DateTimeOffset.UtcNow, null);
         }
 
+        [Test]
+        public async Task CheckSequenceStopsAfterUnknownOutcome()
+        {
+            const string DEVICE = "test";
+            const string FAULT = "D1";
+            var client = new FakeClient(DEVICE) { FailedAddress = FAULT };
+            var requests = new[]
+            {
+                new WriteRequest(DEVICE, "D0", DataType.Int16, 1),
+                new WriteRequest(DEVICE, FAULT, DataType.Int16, 1),
+                new WriteRequest(DEVICE, "D2", DataType.Int16, 1)
+            };
+            var results = await client.WriteWithResultsAsync(requests);
+            Assert.AreEqual(WriteStatus.Succeeded, results[0].Status);
+            Assert.AreEqual(WriteStatus.Unknown, results[1].Status);
+            Assert.AreEqual(WriteStatus.NotExecuted, results[2].Status);
+            Assert.AreEqual(2, client.WriteCalls);
+        }
+
         private sealed class FakeClient : IInduLinkClient
         {
             public FakeClient(string deviceId) { DeviceId = deviceId; }
@@ -226,7 +245,16 @@ namespace InduLink.Tests
                 LastBatchSize = requests.Count;
                 return Task.FromResult(new BatchReadResult(requests.Select(item => GoodValue(item.Address, 1)).ToArray()));
             }
-            public Task WriteAsync(WriteRequest request, CancellationToken token) { return Task.CompletedTask; }
+            public string FailedAddress { get; set; }
+            public int WriteCalls { get; private set; }
+
+            public Task WriteAsync(WriteRequest request, CancellationToken token)
+            {
+                WriteCalls++;
+                if (request.Address == FailedAddress)
+                    throw new IOException("模拟写入后连接中断");
+                return Task.CompletedTask;
+            }
             public Task WriteManyAsync(IReadOnlyCollection<WriteRequest> requests, CancellationToken token) { return Task.CompletedTask; }
             public Task<string> SubscribeAsync(SubscriptionRequest request, EventHandler<SubscriptionEvent> handler, CancellationToken token)
             {

@@ -25,11 +25,7 @@ namespace InduLink.Runtime
             {
                 _lastFailureCategory = InduLinkFailureCategory.None;
                 _lastOperationUtc = DateTimeOffset.UtcNow;
-            }
-
-            lock (_diagnosticSync)
-            {
-                _lastSuccessUtc = DateTimeOffset.UtcNow;
+                _lastSuccessUtc = _lastOperationUtc;
                 Interlocked.Exchange(ref _consecutiveFailures, 0);
                 _lastError = null;
                 _status = IsConnected ? ConnectionStatus.Connected : _status;
@@ -112,10 +108,6 @@ namespace InduLink.Runtime
             {
                 _lastFailureCategory = ClassifyFailure(ex);
                 _lastOperationUtc = DateTimeOffset.UtcNow;
-            }
-
-            lock (_diagnosticSync)
-            {
                 Interlocked.Increment(ref _consecutiveFailures);
                 _lastError = ex?.Message;
                 if (connectionFailure)
@@ -145,7 +137,11 @@ namespace InduLink.Runtime
                     _lastOperationUtc,
                     Interlocked.Read(ref _serialPortOpenFailureCount),
                     Interlocked.Read(ref _responseTimeoutCount),
-                    Interlocked.Read(ref _frameErrorCount));
+                    Interlocked.Read(ref _frameErrorCount))
+                {
+                    WaitingOperations = Volatile.Read(ref _waiting_operations),
+                    QueueTimeoutCount = Interlocked.Read(ref _queue_timeout_count)
+                };
             }
         }
 
@@ -213,19 +209,6 @@ namespace InduLink.Runtime
         private void ValidateRequests(IEnumerable<string> deviceIds)
         {
             foreach (var deviceId in deviceIds) ValidateDeviceId(deviceId);
-        }
-
-        private static TimeSpan GetBatchTimeout(IEnumerable<TimeSpan?> timeouts, TimeSpan defaultTimeout)
-        {
-            // Each request keeps its own timeout in ReadManyCoreAsync/WriteManyCoreAsync.
-            // The outer budget must cover the slowest explicit request instead of being
-            // shortened by an unrelated fast request in the same batch.
-            var longest = defaultTimeout;
-            foreach (var timeout in timeouts)
-            {
-                if (timeout.HasValue && timeout.Value > longest) longest = timeout.Value;
-            }
-            return longest;
         }
 
         private static CancellationTokenSource CreateOperationCancellation(TimeSpan? timeout, CancellationToken cancellationToken)

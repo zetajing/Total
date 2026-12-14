@@ -54,6 +54,12 @@ namespace InduLink.Diagnostics
         public long ResponseTimeoutCount { get; private set; }
         public long FrameErrorCount { get; private set; }
 
+        /// <summary>公共读写入口当前等待设备锁的请求数，不含正在通信的请求。</summary>
+        public int WaitingOperations { get; init; }
+
+        /// <summary>已计入 TimeoutCount 的排队超时，不会触发断线恢复。</summary>
+        public long QueueTimeoutCount { get; init; }
+
         public static InduLinkDiagnosticSnapshot Empty(string deviceId = null, ProtocolKind protocol = 0)
         {
             return new InduLinkDiagnosticSnapshot(deviceId, protocol, 0, 0, 0, 0, 0, 0, InduLinkFailureCategory.None, null, null);

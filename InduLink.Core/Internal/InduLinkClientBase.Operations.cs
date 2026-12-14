@@ -12,241 +12,159 @@ namespace InduLink.Runtime
     /// <summary>统一执行单点和批量读写，并维护超时、锁和诊断状态。</summary>
     public abstract partial class InduLinkClientBase
     {
-        public async Task<DataValue> ReadAsync(ReadRequest request, CancellationToken cancellationToken)
+        private int _waiting_operations;
+        private long _queue_timeout_count;
+        private const string QUEUE_TIMEOUT = "Operation expired in queue before dispatch.";
+        private const string UNKNOWN_WRITE =
+            "Industrial write outcome is unknown; the write was not replayed.";
+
+        public async Task<DataValue> ReadAsync(
+            ReadRequest request, CancellationToken cancellationToken)
         {
-            var stopwatch = Stopwatch.StartNew();
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-
+            ArgumentNullException.ThrowIfNull(request);
             ValidateDeviceId(request.DeviceId);
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            var releaseOperationLock = true;
-            Task<DataValue> coreTask = null;
-            try
-            {
-                ThrowIfDisposed();
-                var timeout = request.Timeout ?? _defaultOperationTimeout;
-                using (var operationCts = CreateOperationCancellation(timeout, cancellationToken))
-                {
-                    try
-                    {
-                        coreTask = ReadCoreAsync(request, operationCts.Token);
-                        var value = await AwaitWithCancellation(coreTask, operationCts.Token).ConfigureAwait(false);
-                        RecordReadResult(value, stopwatch.ElapsedMilliseconds);
-                        return value;
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        var exception = new InduLinkTimeoutException("Industrial read operation timed out.");
-                        HandleOperationTimeoutSafely();
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "read");
-                        RecordFailure(exception, true, stopwatch.ElapsedMilliseconds);
-                        return BadValue(request, exception.Message);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "read");
-                        throw;
-                    }
-                    catch (Exception exception)
-                    {
-                        RecordFailure(exception, IsConnectionFailure(exception), stopwatch.ElapsedMilliseconds);
-                        return BadValue(request, exception.Message);
-                    }
-                }
-            }
-            finally
-            {
-                if (releaseOperationLock)
-                {
-                    _operationLock.Release();
-                }
-            }
+            var budget = request.Timeout ?? _defaultOperationTimeout;
+            return await ExecuteReadAsync<ReadRequest, DataValue>(
+                request, budget, "read", cancellationToken,
+                ReadCoreAsync, RecordReadResult, BadValue).ConfigureAwait(false);
         }
 
         public async Task<BatchReadResult> ReadManyAsync(
-            IReadOnlyCollection<ReadRequest> requests,
-            CancellationToken cancellationToken)
+            IReadOnlyCollection<ReadRequest> requests, CancellationToken cancellationToken)
         {
-            var stopwatch = Stopwatch.StartNew();
-            if (requests == null)
-            {
-                throw new ArgumentNullException(nameof(requests));
-            }
+            ArgumentNullException.ThrowIfNull(requests);
+            if (requests.Count == 0) return new BatchReadResult(Array.Empty<DataValue>());
+            ValidateRequests(requests.Select(item => item.DeviceId));
+            var budget = OperationExecutor.GetBatchTimeout(
+                requests.Select(item => item.Timeout), _defaultOperationTimeout);
+            return await ExecuteReadAsync<IReadOnlyCollection<ReadRequest>, BatchReadResult>(
+                requests, budget, "batch read", cancellationToken,
+                ReadManyCoreAsync, RecordBatchResult, CreateBadBatch).ConfigureAwait(false);
+        }
 
-            if (requests.Count == 0)
-            {
-                return new BatchReadResult(new List<DataValue>());
-            }
-
-            ValidateRequests(requests.Select(request => request.DeviceId));
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            var releaseOperationLock = true;
-            Task<BatchReadResult> coreTask = null;
+        private async Task<TResult> ExecuteReadAsync<TRequest, TResult>(
+            TRequest request, TimeSpan budget, string name, CancellationToken token,
+            Func<TRequest, CancellationToken, Task<TResult>> read,
+            Action<TResult, long> record, Func<TRequest, string, TResult> bad)
+        {
+            var elapsed = Stopwatch.StartNew();
+            var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
+            if (timeout == TimeSpan.Zero) return bad(request, QUEUE_TIMEOUT);
+            Task<TResult> pending = null;
+            bool can_release = true;
             try
             {
                 ThrowIfDisposed();
-                var timeout = GetBatchTimeout(requests.Select(request => request.Timeout), _defaultOperationTimeout);
-                using (var operationCts = CreateOperationCancellation(timeout, cancellationToken))
-                {
-                    try
-                    {
-                        coreTask = ReadManyCoreAsync(requests, operationCts.Token);
-                        var result = await AwaitWithCancellation(coreTask, operationCts.Token).ConfigureAwait(false);
-                        RecordBatchResult(result, stopwatch.ElapsedMilliseconds);
-                        return result;
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        var exception = new InduLinkTimeoutException("Industrial batch read operation timed out.");
-                        HandleOperationTimeoutSafely();
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "batch read");
-                        RecordFailure(exception, true, stopwatch.ElapsedMilliseconds);
-                        return CreateBadBatch(requests, exception.Message);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "batch read");
-                        throw;
-                    }
-                    catch (Exception exception)
-                    {
-                        RecordFailure(exception, IsConnectionFailure(exception), stopwatch.ElapsedMilliseconds);
-                        return CreateBadBatch(requests, exception.Message);
-                    }
-                }
+                using var source = CreateOperationCancellation(timeout, token);
+                pending = read(request, source.Token);
+                var result = await AwaitWithCancellation(pending, source.Token).ConfigureAwait(false);
+                record(result, elapsed.ElapsedMilliseconds);
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                bool is_cancelled = token.IsCancellationRequested;
+                if (!is_cancelled) HandleOperationTimeoutSafely();
+                can_release = !RetainOperationLockUntilCoreCompletes(pending, name);
+                if (is_cancelled) throw;
+                var error = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
+                RecordFailure(error, true, elapsed.ElapsedMilliseconds);
+                return bad(request, error.Message);
+            }
+            catch (Exception error) when (error is not ObjectDisposedException || pending != null)
+            {
+                RecordFailure(error, IsConnectionFailure(error), elapsed.ElapsedMilliseconds);
+                return bad(request, error.Message);
             }
             finally
             {
-                if (releaseOperationLock)
-                {
-                    _operationLock.Release();
-                }
+                if (can_release) _operationLock.Release();
             }
+        }
+
+        private async ValueTask<TimeSpan> AcquireOperationAsync(
+            Stopwatch elapsed, TimeSpan budget, CancellationToken token)
+        {
+            TimeSpan remaining;
+            Interlocked.Increment(ref _waiting_operations);
+            try
+            {
+                remaining = await OperationExecutor.AcquireAsync(
+                    _operationLock, elapsed, budget, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _waiting_operations);
+            }
+            if (remaining == TimeSpan.Zero)
+            {
+                // 排队过期不应关闭另一个请求仍在使用的连接。
+                Interlocked.Increment(ref _queue_timeout_count);
+                var error = new InduLinkQueueTimeoutException(QUEUE_TIMEOUT);
+                RecordFailure(error, false, elapsed.ElapsedMilliseconds);
+            }
+            return remaining;
         }
 
         public async Task WriteAsync(WriteRequest request, CancellationToken cancellationToken)
         {
-            var stopwatch = Stopwatch.StartNew();
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-
+            ArgumentNullException.ThrowIfNull(request);
             ValidateDeviceId(request.DeviceId);
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            var releaseOperationLock = true;
-            Task coreTask = null;
-            try
-            {
-                ThrowIfDisposed();
-                var timeout = request.Timeout ?? _defaultOperationTimeout;
-                using (var operationCts = CreateOperationCancellation(timeout, cancellationToken))
-                {
-                    try
-                    {
-                        coreTask = WriteCoreAsync(request, operationCts.Token);
-                        await AwaitWithCancellation(coreTask, operationCts.Token).ConfigureAwait(false);
-                        RecordSuccess(stopwatch.ElapsedMilliseconds);
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        var timeoutException = new InduLinkTimeoutException("Industrial write operation timed out.");
-                        var exception = new InduLinkWriteUncertainException(
-                            "Industrial write outcome is unknown; the write was not replayed.",
-                            timeoutException);
-                        HandleOperationTimeoutSafely();
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "write");
-                        RecordFailure(exception, true, stopwatch.ElapsedMilliseconds);
-                        throw exception;
-                    }
-                    catch (Exception exception)
-                    {
-                        releaseOperationLock = ShouldReleaseWriteLock(coreTask, exception, cancellationToken, "write");
-                        var reported = GetReportedWriteException(
-                            coreTask,
-                            exception,
-                            "Industrial write outcome is unknown; the write was not replayed.");
-                        RecordFailure(reported, IsConnectionFailure(reported), stopwatch.ElapsedMilliseconds);
-                        throw reported;
-                    }
-                }
-            }
-            finally
-            {
-                if (releaseOperationLock)
-                {
-                    _operationLock.Release();
-                }
-            }
+            var budget = request.Timeout ?? _defaultOperationTimeout;
+            await ExecuteWriteAsync(request, budget, "write", cancellationToken, WriteCoreAsync)
+                .ConfigureAwait(false);
         }
 
         public async Task WriteManyAsync(
-            IReadOnlyCollection<WriteRequest> requests,
-            CancellationToken cancellationToken)
+            IReadOnlyCollection<WriteRequest> requests, CancellationToken cancellationToken)
         {
-            var stopwatch = Stopwatch.StartNew();
-            if (requests == null)
-            {
-                throw new ArgumentNullException(nameof(requests));
-            }
+            ArgumentNullException.ThrowIfNull(requests);
+            if (requests.Count == 0) return;
+            ValidateRequests(requests.Select(item => item.DeviceId));
+            var budget = OperationExecutor.GetBatchTimeout(
+                requests.Select(item => item.Timeout), _defaultOperationTimeout);
+            await ExecuteWriteAsync(
+                requests, budget, "batch write", cancellationToken, WriteManyCoreAsync)
+                .ConfigureAwait(false);
+        }
 
-            if (requests.Count == 0)
-            {
-                return;
-            }
-
-            ValidateRequests(requests.Select(request => request.DeviceId));
-            await _operationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            var releaseOperationLock = true;
-            Task coreTask = null;
+        private async Task ExecuteWriteAsync<TRequest>(
+            TRequest request, TimeSpan budget, string name, CancellationToken token,
+            Func<TRequest, CancellationToken, Task> write)
+        {
+            var elapsed = Stopwatch.StartNew();
+            var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
+            if (timeout == TimeSpan.Zero) throw new InduLinkQueueTimeoutException(QUEUE_TIMEOUT);
+            Task pending = null;
+            bool can_release = true;
             try
             {
                 ThrowIfDisposed();
-                var timeout = GetBatchTimeout(requests.Select(request => request.Timeout), _defaultOperationTimeout);
-                using (var operationCts = CreateOperationCancellation(timeout, cancellationToken))
-                {
-                    try
-                    {
-                        coreTask = WriteManyCoreAsync(requests, operationCts.Token);
-                        await AwaitWithCancellation(coreTask, operationCts.Token).ConfigureAwait(false);
-                        RecordSuccess(stopwatch.ElapsedMilliseconds);
-                    }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        var timeoutException = new InduLinkTimeoutException("Industrial batch write operation timed out.");
-                        var exception = new InduLinkWriteUncertainException(
-                            "Industrial batch write outcome is unknown; the writes were not replayed.",
-                            timeoutException);
-                        HandleOperationTimeoutSafely();
-                        releaseOperationLock = !RetainOperationLockUntilCoreCompletes(coreTask, "batch write");
-                        RecordFailure(exception, true, stopwatch.ElapsedMilliseconds);
-                        throw exception;
-                    }
-                    catch (Exception exception)
-                    {
-                        releaseOperationLock = ShouldReleaseWriteLock(coreTask, exception, cancellationToken, "batch write");
-                        var reported = GetReportedWriteException(
-                            coreTask,
-                            exception,
-                            "Industrial batch write outcome is unknown; the writes were not replayed.");
-                        RecordFailure(reported, IsConnectionFailure(reported), stopwatch.ElapsedMilliseconds);
-                        throw reported;
-                    }
-                }
+                using var source = CreateOperationCancellation(timeout, token);
+                pending = write(request, source.Token);
+                await AwaitWithCancellation(pending, source.Token).ConfigureAwait(false);
+                RecordSuccess(elapsed.ElapsedMilliseconds);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                HandleOperationTimeoutSafely();
+                can_release = !RetainOperationLockUntilCoreCompletes(pending, name);
+                var cause = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
+                var error = new InduLinkWriteUncertainException(UNKNOWN_WRITE, cause);
+                RecordFailure(error, true, elapsed.ElapsedMilliseconds);
+                throw error;
+            }
+            catch (Exception error)
+            {
+                can_release = ShouldReleaseWriteLock(pending, error, token, name);
+                var reported = GetReportedWriteException(pending, error, UNKNOWN_WRITE);
+                RecordFailure(reported, IsConnectionFailure(reported), elapsed.ElapsedMilliseconds);
+                if (ReferenceEquals(error, reported)) throw;
+                throw reported;
             }
             finally
             {
-                if (releaseOperationLock)
-                {
-                    _operationLock.Release();
-                }
+                if (can_release) _operationLock.Release();
             }
         }
 

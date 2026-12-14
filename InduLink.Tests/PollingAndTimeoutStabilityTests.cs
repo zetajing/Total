@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
 using InduLink.Diagnostics;
+using InduLink.Exceptions;
 using InduLink.Runtime;
 using InduLink.Runtime.Polling;
 using NUnit.Framework;
@@ -242,8 +243,15 @@ namespace InduLink.Tests
                 Assert.AreEqual(QualityStatus.Bad, first.Quality);
                 Assert.AreEqual(1, client.TimeoutCleanupCalls);
 
+                // 短预算请求不得在底层恢复后补发，长预算请求仍需等待同一把锁。
+                var write = new WriteRequest(client.DeviceId, "expired", DataType.Int16, 1);
+                Assert.ThrowsAsync<InduLinkQueueTimeoutException>(
+                    () => client.WriteAsync(write, CancellationToken.None));
+                Assert.AreEqual(1, client.GetDiagnosticSnapshot().QueueTimeoutCount);
+                Assert.AreEqual(0, client.GetDiagnosticSnapshot().WaitingOperations);
                 var secondTask = client.ReadAsync(
-                    new ReadRequest(client.DeviceId, "second", DataType.Int16),
+                    new ReadRequest(client.DeviceId, "second", DataType.Int16,
+                        timeout: TimeSpan.FromSeconds(1)),
                     CancellationToken.None);
 
                 await Task.Delay(100);
@@ -255,6 +263,7 @@ namespace InduLink.Tests
                 var second = await CompletesWithin(secondTask, 1000);
 
                 Assert.AreEqual(QualityStatus.Good, second.Quality);
+                Assert.AreEqual(0, client.WriteCalls);
                 Assert.AreEqual(1, client.MaximumConcurrentCoreCalls);
                 await CompletesWithin(logger.LateFailureLogged.Task, 1000);
                 StringAssert.Contains("Late read core task failed", logger.LastErrorMessage);
@@ -414,6 +423,7 @@ namespace InduLink.Tests
             public TaskCompletionSource<bool> FirstRead { get; } = NewSignal();
             public TaskCompletionSource<bool> SecondReadEntered { get; } = NewSignal();
             public TaskCompletionSource<bool> DisposeCompleted { get; } = NewSignal();
+            public int WriteCalls { get; private set; }
             public int TimeoutCleanupCalls { get; private set; }
             public int MaximumConcurrentCoreCalls { get { return Volatile.Read(ref _maximumConcurrentCoreCalls); } }
             public override bool IsConnected { get { return true; } }
@@ -444,8 +454,10 @@ namespace InduLink.Tests
                 }
             }
 
-            protected override Task WriteCoreAsync(WriteRequest request, CancellationToken cancellationToken)
+            protected override Task WriteCoreAsync(
+                WriteRequest request, CancellationToken cancellationToken)
             {
+                WriteCalls++;
                 return Task.CompletedTask;
             }
 

@@ -2,6 +2,12 @@ using System;
 
 namespace InduLink.Exceptions
 {
+    /// <summary>排队已过期，驱动尚未收到该操作。</summary>
+    public sealed class InduLinkQueueTimeoutException : InduLinkTimeoutException
+    {
+        public InduLinkQueueTimeoutException(string message) : base(message) { }
+    }
+
     /// <summary>
     ///     工业通信异常的基类。
     ///     所有工业通信 SDK 自定义异常的基类，继承自 <see cref="Exception"/>。
@@ -62,7 +68,7 @@ namespace InduLink.Exceptions
     ///     工业通信超时异常。
     ///     当通信操作（如读取、写入或握手）在预期的时间限制内未能完成时抛出。
     /// </summary>
-    public sealed class InduLinkTimeoutException : InduLinkCommunicationException
+    public class InduLinkTimeoutException : InduLinkCommunicationException
     {
         /// <summary>
         ///     使用指定的错误消息和内部异常初始化 <see cref="InduLinkTimeoutException"/> 类的新实例。

@@ -193,3 +193,21 @@ if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
 名称按点表匹配，值类型必须一致。时间按样本时间戳计算，未来时间、质量异常、
 断线或超过有效期均返回 false。只在变化时通知的订阅可能因数值长期不变而过期。
 显示持续新鲜度时使用周期上报。事件处理器逐个隔离异常，耗时业务仍须自行移出回调。
+
+## 超时与批量写入
+
+公共基类的 ReadAsync、WriteAsync、ReadManyAsync 和 WriteManyAsync 现在把等锁耗时计入
+操作预算。单点使用显式 Timeout 或设备默认值。批次外层预算仍取默认值与显式超时的最大值，
+不保证合并读取时每个点位各自的截止时间。排队过期读取返回 Bad，写入抛出
+InduLinkQueueTimeoutException，代表尚未调用驱动。驱动收到写入后若失去确认，
+InduLinkWriteUncertainException 必须按结果未知处理。
+
+需要逐项结果时调用 await client.WriteWithResultsAsync(requests, token)。
+方法先核对设备和非空地址，再按顺序逐项调用 WriteAsync。每项独立计时和加锁，
+其他客户端调用可能穿插。首项异常后停止，剩余项标记 NotExecuted。
+Succeeded 表示收到成功结果，Failed 表示地址或转换错误，Unknown 表示需对账，
+Cancelled 表示在发起该项前取消。没有自动重放。需要协议原生批量性能时保留 WriteManyAsync。
+
+诊断快照增加 WaitingOperations 和 QueueTimeoutCount。前者用于观察设备是否积压请求，
+后者是 TimeoutCount 的子集，统计尚未发送到驱动的超时次数。
+这两个指标只覆盖客户端基类公共单点及批量读写入口。
