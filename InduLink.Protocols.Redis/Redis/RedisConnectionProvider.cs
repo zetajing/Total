@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,9 +26,10 @@ namespace InduLink.Protocols.Redis
     /// </summary>
     public sealed class RedisConnectionProvider : IRedisConnectionProvider
     {
-        private readonly ConcurrentDictionary<string, Lazy<Task<ConnectionMultiplexer>>> _connections =
-            new ConcurrentDictionary<string, Lazy<Task<ConnectionMultiplexer>>>(StringComparer.Ordinal);
-        private int _disposed;
+        private readonly object _sync = new();
+        private readonly Dictionary<string, TaskCompletionSource<ConnectionMultiplexer>>
+            _connections = new(StringComparer.Ordinal);
+        private bool _is_disposed;
 
         /// <summary>
         /// Process-wide provider for applications that do not need an explicit lifetime owner.
@@ -40,71 +41,85 @@ namespace InduLink.Protocols.Redis
             Func<Task<ConnectionMultiplexer>> connectAsync,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("Connection key is required.", nameof(key));
-            if (connectAsync == null) throw new ArgumentNullException(nameof(connectAsync));
-            ThrowIfDisposed();
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            ArgumentNullException.ThrowIfNull(connectAsync);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var lazy = _connections.GetOrAdd(
-                key,
-                _ => new Lazy<Task<ConnectionMultiplexer>>(
-                    connectAsync,
-                    LazyThreadSafetyMode.ExecutionAndPublication));
-            try
+            TaskCompletionSource<ConnectionMultiplexer> entry;
+            bool is_owner;
+            lock (_sync)
             {
-                var connection = await lazy.Value.ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_is_disposed, this);
+                is_owner = !_connections.TryGetValue(key, out entry);
+                if (is_owner)
+                {
+                    entry = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _connections.Add(key, entry);
+                }
+            }
+
+            // 共享连接由提供者持有，单个调用方只能取消自己的等待。
+            if (is_owner) _ = OpenConnectionAsync(key, connectAsync, entry);
+            var connection = await entry.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            lock (_sync)
+            {
+                ObjectDisposedException.ThrowIf(_is_disposed, this);
                 return connection;
             }
-            catch
+        }
+
+        private async Task OpenConnectionAsync(
+            string key, Func<Task<ConnectionMultiplexer>> factory,
+            TaskCompletionSource<ConnectionMultiplexer> entry)
+        {
+            ConnectionMultiplexer connection;
+            try
             {
-                RemoveIfCurrent(key, lazy);
-                throw;
+                connection = await factory().ConfigureAwait(false);
             }
+            catch (Exception error)
+            {
+                lock (_sync) _connections.Remove(key);
+                if (error is OperationCanceledException cancelled)
+                    entry.TrySetCanceled(cancelled.CancellationToken);
+                else
+                    ReportFailure(entry, error);
+                return;
+            }
+
+            // 释放方可能已结束所有等待，此时迟到的连接仍由创建者回收。
+            if (!entry.TrySetResult(connection)) CloseConnection(connection);
+        }
+
+        private static void ReportFailure(
+            TaskCompletionSource<ConnectionMultiplexer> entry, Exception error)
+        {
+            // 等待者可能全部取消，仍需观察底层故障，其他等待者可正常收到原异常。
+            if (entry.TrySetException(error)) _ = entry.Task.Exception;
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-
-            foreach (var pair in _connections)
+            List<ConnectionMultiplexer> ready = new();
+            lock (_sync)
             {
-                var lazy = pair.Value;
-                if (!lazy.IsValueCreated) continue;
-
-                var task = lazy.Value;
-                if (task.Status == TaskStatus.RanToCompletion)
+                if (_is_disposed) return;
+                _is_disposed = true;
+                foreach (var entry in _connections.Values)
                 {
-                    try { task.GetAwaiter().GetResult().Dispose(); }
-                    catch { }
+                    ReportFailure(entry, new ObjectDisposedException(nameof(RedisConnectionProvider)));
+                    if (entry.Task.IsCompletedSuccessfully) ready.Add(entry.Task.Result);
                 }
-                else if (!task.IsCompleted)
-                {
-                    task.ContinueWith(
-                        completed =>
-                        {
-                            try { completed.Result.Dispose(); }
-                            catch { }
-                        },
-                        CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
-                        TaskScheduler.Default);
-                }
+                _connections.Clear();
             }
 
-            _connections.Clear();
+            foreach (var connection in ready) CloseConnection(connection);
         }
 
-        private void ThrowIfDisposed()
+        private static void CloseConnection(ConnectionMultiplexer connection)
         {
-            if (Volatile.Read(ref _disposed) != 0)
-                throw new ObjectDisposedException(nameof(RedisConnectionProvider));
-        }
-
-        private void RemoveIfCurrent(string key, Lazy<Task<ConnectionMultiplexer>> value)
-        {
-            var entries = (ICollection<KeyValuePair<string, Lazy<Task<ConnectionMultiplexer>>>>)_connections;
-            entries.Remove(new KeyValuePair<string, Lazy<Task<ConnectionMultiplexer>>>(key, value));
+            try { connection?.Dispose(); }
+            catch (Exception error) { Trace.TraceError("Redis 释放连接失败，{0}", error); }
         }
     }
 }

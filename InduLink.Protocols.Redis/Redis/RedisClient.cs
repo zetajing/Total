@@ -97,6 +97,7 @@ namespace InduLink.Protocols.Redis
             return ExecuteExclusiveAsync(async token =>
             {
                 EnsureConnected();
+                token.ThrowIfCancellationRequested();
                 if (!await _database.StringSetAsync(key, value).ConfigureAwait(false))
                     throw new InduLinkProtocolException("Redis SET returned false.");
                 token.ThrowIfCancellationRequested();
@@ -119,32 +120,44 @@ namespace InduLink.Protocols.Redis
                 var pairs = requestedEntries
                     .Select(entry => new KeyValuePair<RedisKey, RedisValue>(entry.Key, entry.Value))
                     .ToArray();
+                token.ThrowIfCancellationRequested();
                 if (!await _database.StringSetAsync(pairs).ConfigureAwait(false))
                     throw new InduLinkProtocolException("Redis batch SET returned false.");
                 token.ThrowIfCancellationRequested();
             }, cancellationToken);
         }
 
+        internal ConfigurationOptions BuildConfiguration()
+        {
+            var configuration = new ConfigurationOptions
+            {
+                // 允许连接自动恢复，但断线期间的操作不能在恢复后补发。
+                AbortOnConnectFail = false,
+                BacklogPolicy = BacklogPolicy.FailFast,
+                ConnectTimeout = _options.ConnectTimeoutMilliseconds,
+                SyncTimeout = _options.OperationTimeoutMilliseconds,
+                AsyncTimeout = _options.OperationTimeoutMilliseconds,
+                User = _options.Username,
+                Password = _options.Password,
+                Ssl = _options.Ssl
+            };
+            configuration.EndPoints.Add(_options.Host, _options.Port);
+            return configuration;
+        }
+
         protected override async Task ConnectCoreAsync(CancellationToken cancellationToken)
         {
             DetachConnection();
-            var configuration = new ConfigurationOptions
-            {
-                // Let the multiplexer reconnect internally while the host remains the single
-                // owner of the higher-level client reconnect lifecycle.
-                AbortOnConnectFail = false, ConnectTimeout = _options.ConnectTimeoutMilliseconds,
-                SyncTimeout = _options.OperationTimeoutMilliseconds, AsyncTimeout = _options.OperationTimeoutMilliseconds,
-                User = _options.Username, Password = _options.Password, Ssl = _options.Ssl
-            };
-            configuration.EndPoints.Add(_options.Host, _options.Port);
+            var configuration = BuildConfiguration();
             try
             {
                 var connection = await _connectionProvider.GetOrCreateAsync(
                     BuildConnectionKey(_options),
                     () => ConnectionMultiplexer.ConnectAsync(configuration),
                     cancellationToken).ConfigureAwait(false);
-                _connection = connection;
+                cancellationToken.ThrowIfCancellationRequested();
                 _database = connection.GetDatabase(_options.Database);
+                _connection = connection;
             }
             catch (OperationCanceledException) { DetachConnection(); throw; }
             catch (Exception ex) { DetachConnection(); throw new InduLinkConnectionException("Failed to connect Redis.", ex); }
@@ -184,7 +197,9 @@ namespace InduLink.Protocols.Redis
         protected override async Task WriteCoreAsync(WriteRequest request, CancellationToken cancellationToken)
         {
             EnsureConnected();
-            if (!await _database.StringSetAsync(request.Address, TextValueCodec.Encode(request.DataType, request.Value)).ConfigureAwait(false))
+            var value = TextValueCodec.Encode(request.DataType, request.Value);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await _database.StringSetAsync(request.Address, value).ConfigureAwait(false))
                 throw new InduLinkProtocolException("Redis SET returned false.");
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -192,8 +207,12 @@ namespace InduLink.Protocols.Redis
         protected override async Task WriteManyCoreAsync(IReadOnlyCollection<WriteRequest> requests, CancellationToken cancellationToken)
         {
             EnsureConnected();
-            var entries = requests.Select(x => new KeyValuePair<RedisKey, RedisValue>(x.Address, TextValueCodec.Encode(x.DataType, x.Value))).ToArray();
-            if (!await _database.StringSetAsync(entries).ConfigureAwait(false)) throw new InduLinkProtocolException("Redis batch SET returned false.");
+            var entries = requests.Select(request => new KeyValuePair<RedisKey, RedisValue>(
+                request.Address, TextValueCodec.Encode(request.DataType, request.Value))).ToArray();
+            // 编码整个批次可能耗尽预算，Redis 的 SET 接口不接收取消令牌。
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await _database.StringSetAsync(entries).ConfigureAwait(false))
+                throw new InduLinkProtocolException("Redis batch SET returned false.");
             cancellationToken.ThrowIfCancellationRequested();
         }
 

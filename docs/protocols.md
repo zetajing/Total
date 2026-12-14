@@ -513,6 +513,11 @@ public static class MqttExample
 
 ## Redis
 
+共享连接由 RedisConnectionProvider 管理。取消单个等待不会中断其他客户端连接。
+连接可自动恢复，SDK 创建的连接使用 FailFast，断线时不缓存命令等待重发。
+已发出的写入若未收到确认，仍需核对服务端状态后再决定是否重试。
+自定义提供者如果绕过 SDK 的连接工厂，需要自行设置相同的离线策略。
+
 ```csharp
 using System;
 using System.Threading.Tasks;

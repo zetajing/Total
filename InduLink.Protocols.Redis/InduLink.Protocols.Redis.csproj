@@ -11,6 +11,7 @@
     <ProjectReference Include="..\InduLink.Protocols.Common\InduLink.Protocols.Common.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="InduLink.Tests" />
     <PackageReference Include="StackExchange.Redis" Version="3.0.11" />
   </ItemGroup>
 </Project>
