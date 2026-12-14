@@ -299,6 +299,44 @@ namespace InduLink.Tests
             return new DataValue("D0", DataType.Int16, 1, null, QualityStatus.Good, DateTimeOffset.UtcNow, null);
         }
 
+        [Test]
+        public async Task CheckRestartAfterStopTimeout()
+        {
+            const string DEVICE = "device";
+            const int BUDGET_MS = 250;
+            var directory = CreatePointDirectory();
+            var gate = new TaskCompletionSource<bool>();
+            try
+            {
+                var client = new LifecycleClient(DEVICE) { DisconnectGate = gate.Task };
+                var options = new InduLinkDeviceHostOptions
+                {
+                    ShutdownTimeout = TimeSpan.FromMilliseconds(BUDGET_MS)
+                };
+                var config = Config(Device(DEVICE));
+                using var host = new InduLinkDeviceHost(
+                    config, directory, _ => client, options: options);
+                await host.StartAsync();
+                Assert.ThrowsAsync<TimeoutException>(() => host.StopAsync());
+                Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync());
+
+                // 不补调 StopAsync，验证超时后清理任务能独立复位宿主。
+                gate.SetResult(true);
+                var field = typeof(InduLinkDeviceHost).GetField(
+                    "_stop_task", BindingFlags.Instance | BindingFlags.NonPublic);
+                var cleanup = (Task)field.GetValue(host);
+                await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+                await host.StartAsync();
+                Assert.IsTrue(host.Get(DEVICE).IsStarted);
+                Assert.IsTrue(client.IsConnected);
+            }
+            finally
+            {
+                gate.TrySetResult(true);
+                Directory.Delete(directory, true);
+            }
+        }
+
         private sealed class LifecycleClient : IInduLinkClient
         {
             public LifecycleClient(string deviceId) { DeviceId = deviceId; }
@@ -321,11 +359,13 @@ namespace InduLink.Tests
                 IsConnected = true;
             }
 
+            public Task DisconnectGate { get; set; } = Task.CompletedTask;
+
             public Task DisconnectAsync(CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 IsConnected = false;
-                return Task.CompletedTask;
+                return DisconnectGate;
             }
 
             public Task<DataValue> ReadAsync(ReadRequest request, CancellationToken cancellationToken)

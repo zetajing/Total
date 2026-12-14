@@ -238,6 +238,30 @@ namespace InduLink.Tests
             public void Dispose() { }
         }
 
+        [Test]
+        public async Task CheckRecorderContinuesAfterDriverCancellation()
+        {
+            const string DEVICE = "device";
+            var store = new FakeStore { BlockWrites = true };
+            using var recorder = new BufferedInduLinkDataRecorder(store);
+            await recorder.StartAsync(CancellationToken.None);
+            var values = new[] { GoodValue("D0", 1) };
+            Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, DEVICE, values));
+            await store.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // 首批驱动取消后允许下一次写入，排空队列可避免依赖固定延时。
+            store.BlockWrites = false;
+            store.ReleaseWrites.SetCanceled();
+            Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, DEVICE, values));
+            await recorder.StopAsync(CancellationToken.None);
+            var snapshot = recorder.GetSnapshot();
+            Assert.AreEqual(2, store.WriteCalls);
+            Assert.AreEqual(1, snapshot.UnconfirmedRecordCount);
+            Assert.AreEqual(1, snapshot.WrittenRecordCount);
+            Assert.AreEqual(1, snapshot.WriteFailureCount);
+            Assert.AreEqual(0, snapshot.DroppedRecordCount);
+        }
+
         private sealed class FakeStore : IInduLinkDataStore
         {
             public int FailuresRemaining { get; set; }
@@ -252,8 +276,9 @@ namespace InduLink.Tests
             {
                 WriteCalls++;
                 if (FailuresRemaining-- > 0) throw new IOException("temporary failure");
+                var is_blocked = BlockWrites;
                 WriteStarted.TrySetResult(true);
-                if (BlockWrites) await ReleaseWrites.Task;
+                if (is_blocked) await ReleaseWrites.Task;
             }
             public Task<IReadOnlyList<InduLinkDataRecord>> QueryAsync(HistoryQueryFilter filter, CancellationToken token)
             {

@@ -42,6 +42,7 @@ namespace InduLink.Storage
         public long AcceptedRecordCount { get; set; }
         public long WrittenRecordCount { get; set; }
         public long DroppedRecordCount { get; set; }
+        public long UnconfirmedRecordCount { get; set; }
         public long WriteFailureCount { get; set; }
         public DateTimeOffset? LastSuccessfulWrite { get; set; }
         public string LastError { get; set; }
@@ -79,6 +80,7 @@ namespace InduLink.Storage
         private long _writtenRecordCount;
         private long _droppedRecordCount;
         private long _writeFailureCount;
+        private long _unconfirmed_record_count;
         private long _lastSuccessfulWriteUtcTicks;
         private string _lastError;
         private int _disposed;
@@ -144,7 +146,9 @@ namespace InduLink.Storage
         /// </summary>
         public bool TryRecord(ProtocolKind protocol, string deviceId, IReadOnlyCollection<DataValue> values)
         {
-            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _started) == 0 || values == null || values.Count == 0 || _queue.IsAddingCompleted)
+            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _started) == 0 ||
+                _worker is not { IsCompleted: false } || values == null ||
+                values.Count == 0 || _queue.IsAddingCompleted)
             {
                 return false;
             }
@@ -182,7 +186,8 @@ namespace InduLink.Storage
         {
             var ticks = Interlocked.Read(ref _lastSuccessfulWriteUtcTicks);
             return new BufferedRecorderSnapshot {
-                IsRunning = Volatile.Read(ref _started) != 0,
+                IsRunning = Volatile.Read(ref _started) != 0 && _worker is { IsCompleted: false },
+                UnconfirmedRecordCount = Interlocked.Read(ref _unconfirmed_record_count),
                 QueuedBatchCount = _queue.Count,
                 AcceptedRecordCount = Interlocked.Read(ref _acceptedRecordCount), WrittenRecordCount = Interlocked.Read(ref _writtenRecordCount),
                 DroppedRecordCount = Interlocked.Read(ref _droppedRecordCount), WriteFailureCount = Interlocked.Read(ref _writeFailureCount),
@@ -342,6 +347,15 @@ namespace InduLink.Storage
                     Volatile.Write(ref _lastError, null);
                     if (_logger.IsTraceEnabled)
                         _logger.Trace(string.Format(CultureInfo.InvariantCulture, "DATABASE batch written | Records={0} | Attempt={1} | Elapsed={2}ms", records.Count, attempt + 1, stopwatch.ElapsedMilliseconds));
+                    return;
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // 驱动取消时可能已经提交。保留未确认计数，避免重放整批产生重复记录。
+                    Interlocked.Increment(ref _writeFailureCount);
+                    Interlocked.Add(ref _unconfirmed_record_count, records.Count);
+                    Volatile.Write(ref _lastError, ex.Message);
+                    _logger.Error("存储驱动取消写入，本批提交结果未知，请核对记录。", ex);
                     return;
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException) && attempt < _options.RetryCount)

@@ -22,6 +22,7 @@ namespace InduLink.Runtime
         private readonly IInduLinkLogger _logger;
         private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
         private int _started;
+        private Task _stop_task = Task.CompletedTask;
         private int _disposed;
         private readonly TimeSpan _shutdownTimeout;
         private Task _disposeTask;
@@ -122,6 +123,11 @@ namespace InduLink.Runtime
             try
             {
                 ThrowIfDisposed();
+                // 超时只结束调用方等待。清理结束前不能启动第二组连接和订阅。
+                if (!_stop_task.IsCompleted)
+                    throw new InvalidOperationException("Device shutdown is still in progress.");
+                if (_stop_task.IsFaulted || _stop_task.IsCanceled)
+                    throw new InvalidOperationException("Retry StopAsync before restarting.");
                 if (Volatile.Read(ref _started) != 0) return;
 
                 try
@@ -156,6 +162,28 @@ namespace InduLink.Runtime
             }
         }
 
+        private async Task StopDevicesAsync()
+        {
+            var tasks = new List<Task>();
+            foreach (var device in _devices.Values)
+                tasks.Add(device.StopAsync(CancellationToken.None));
+
+            var stopping = Task.WhenAll(tasks);
+            try
+            {
+                await stopping.ConfigureAwait(false);
+                // 调用方可能已超时，必须由实际完成清理的任务复位。
+                Volatile.Write(ref _started, 0);
+            }
+            catch when (stopping.IsFaulted)
+            {
+                var error = new AggregateException(
+                    "One or more devices failed to stop.", stopping.Exception.InnerExceptions);
+                _logger.Error("Device host stop failed.", error);
+                throw error;
+            }
+        }
+
         /// <summary>停止全部设备的轮询与重连任务并断开连接。</summary>
         public async Task StopAsync(CancellationToken cancellationToken = default)
         {
@@ -171,20 +199,10 @@ namespace InduLink.Runtime
                     ThrowIfDisposed();
                     if (Volatile.Read(ref _started) == 0) return;
 
-                    // 先通知全部设备停止，避免一台设备卡住时，其他设备还在轮询或重连。
-                    var tasks = new List<Task>();
-                    foreach (var device in _devices.Values)
-                        tasks.Add(device.StopAsync(CancellationToken.None));
-                    var stopping = Task.WhenAll(tasks);
-                    try { await stopping.WaitAsync(token).ConfigureAwait(false); }
-                    catch when (stopping.IsFaulted)
-                    {
-                        var error = new AggregateException("One or more devices failed to stop.", stopping.Exception.InnerExceptions);
-                        _logger.Error("Device host stop failed.", error);
-                        throw error;
-                    }
+                    if (_stop_task.IsCompleted)
+                        _stop_task = StopDevicesAsync();
 
-                    Volatile.Write(ref _started, 0);
+                    await _stop_task.WaitAsync(token).ConfigureAwait(false);
                 }
                 finally
                 {
