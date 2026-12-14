@@ -265,6 +265,84 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task StopExpiredBatchBeforeNextWrite()
+        {
+            const int TIMEOUT_MS = 100;
+            using var client = new NonCooperativeClient(new RecordingLogger(), TIMEOUT_MS);
+            var release = NewSignal();
+            client.WriteGate = release.Task;
+            var writes = new[]
+            {
+                new WriteRequest(client.DeviceId, "first", DataType.Int16, 1),
+                new WriteRequest(client.DeviceId, "expired", DataType.Int16, 1)
+            };
+            try
+            {
+                Assert.ThrowsAsync<InduLinkWriteUncertainException>(() =>
+                    client.WriteManyAsync(writes, CancellationToken.None));
+                Assert.That(client.WriteCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+
+            // 断开连接共用通信锁，返回时迟到的驱动任务已结束。
+            await client.DisconnectAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(client.WriteCalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task MarkLateSampleBadAndContinueWithinBatchBudget()
+        {
+            const int BATCH_MS = 5000;
+            const int ITEM_MS = 50;
+            const int RELEASE_MS = 200;
+            using var client = new NonCooperativeClient(new RecordingLogger(), BATCH_MS);
+            var timeout = TimeSpan.FromMilliseconds(ITEM_MS);
+            var reads = new[]
+            {
+                new ReadRequest(client.DeviceId, "late", DataType.Int16, timeout: timeout),
+                new ReadRequest(client.DeviceId, "next", DataType.Int16)
+            };
+
+            // 首项超时仍有剩余批次预算，后续正常点位应保持有效。
+            var batch = client.ReadManyAsync(reads, CancellationToken.None);
+            await Task.Delay(RELEASE_MS);
+            client.FirstRead.TrySetResult(true);
+            var result = await batch;
+            Assert.That(result.Values[0].Quality, Is.EqualTo(QualityStatus.Bad));
+            Assert.That(result.Values[1].Quality, Is.EqualTo(QualityStatus.Good));
+        }
+
+        [Test]
+        public async Task DrainExpiredQueueWithoutStartingMoreDriverTasks()
+        {
+            const int TIMEOUT_MS = 100;
+            const int REQUESTS = 256;
+            using var client = new NonCooperativeClient(new RecordingLogger(), TIMEOUT_MS);
+            var read = new ReadRequest(client.DeviceId, "blocked", DataType.Int16);
+            try
+            {
+                // 首次调用超时后驱动仍占用连接，下一波请求应全部在排队阶段结束。
+                await client.ReadAsync(read, CancellationToken.None);
+                var pending = new Task<DataValue>[REQUESTS];
+                for (int i = 0; i < REQUESTS; i++)
+                    pending[i] = client.ReadAsync(read, CancellationToken.None);
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5));
+                var snapshot = client.GetDiagnosticSnapshot();
+                Assert.That(snapshot.QueueTimeoutCount, Is.EqualTo(REQUESTS));
+                Assert.That(snapshot.WaitingOperations, Is.Zero);
+                Assert.That(client.SecondReadEntered.Task.IsCompleted, Is.False);
+                Assert.That(client.MaximumConcurrentCoreCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                client.FirstRead.TrySetResult(true);
+            }
+        }
+
+        [Test]
         public async Task Timeout_KeepsFollowingOperationOutUntilCoreTaskActuallyEnds()
         {
             var logger = new RecordingLogger();
@@ -456,6 +534,7 @@ namespace InduLink.Tests
             public TaskCompletionSource<bool> FirstRead { get; } = NewSignal();
             public TaskCompletionSource<bool> SecondReadEntered { get; } = NewSignal();
             public TaskCompletionSource<bool> DisposeCompleted { get; } = NewSignal();
+            public Task WriteGate { get; set; } = Task.CompletedTask;
             public int WriteCalls { get; private set; }
             public int TimeoutCleanupCalls { get; private set; }
             public int MaximumConcurrentCoreCalls { get { return Volatile.Read(ref _maximumConcurrentCoreCalls); } }
@@ -491,7 +570,7 @@ namespace InduLink.Tests
                 WriteRequest request, CancellationToken cancellationToken)
             {
                 WriteCalls++;
-                return Task.CompletedTask;
+                return WriteGate;
             }
 
             protected override void OnOperationTimeout()

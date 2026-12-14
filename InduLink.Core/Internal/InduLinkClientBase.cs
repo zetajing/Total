@@ -156,7 +156,12 @@ namespace InduLink.Runtime
                 {
                     try
                     {
-                        values.Add(await ReadCoreAsync(request, requestCts.Token).ConfigureAwait(false));
+                        // 驱动可能忽略取消，过期结果不能作为有效采样继续返回。
+                        requestCts.Token.ThrowIfCancellationRequested();
+                        var sample = await ReadCoreAsync(request, requestCts.Token)
+                            .ConfigureAwait(false);
+                        requestCts.Token.ThrowIfCancellationRequested();
+                        values.Add(sample);
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && request.Timeout.HasValue)
                     {
@@ -181,7 +186,10 @@ namespace InduLink.Runtime
             {
                 using (var requestCts = CreateOperationCancellation(request.Timeout, cancellationToken))
                 {
+                    // 已提交的写入无法撤回，但超时后不能继续下发批次中的后续指令。
+                    requestCts.Token.ThrowIfCancellationRequested();
                     await WriteCoreAsync(request, requestCts.Token).ConfigureAwait(false);
+                    requestCts.Token.ThrowIfCancellationRequested();
                 }
             }
         }

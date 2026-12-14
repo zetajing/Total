@@ -206,6 +206,10 @@ if (device.TryGetFresh<short>("Speed", TimeSpan.FromSeconds(1), out var speed))
 InduLinkQueueTimeoutException，代表尚未调用驱动。驱动收到写入后若失去确认，
 InduLinkWriteUncertainException 必须按结果未知处理。
 
+基类默认逐项执行的批量读写会在调用驱动前后检查取消状态。单项读取超时后，
+迟到的结果标记为 Bad，批次仍有预算时继续下一项。写入超时后停止下发后续项，
+已发出的写入不能撤回。协议自行实现的合并报文不具备逐项取消能力。
+
 需要逐项结果时调用 await client.WriteWithResultsAsync(requests, token)。
 方法先核对设备和非空地址，再按顺序逐项调用 WriteAsync。每项独立计时和加锁，
 其他客户端调用可能穿插。首项异常后停止，剩余项标记 NotExecuted。
