@@ -9,7 +9,7 @@ using InduLink.Runtime.Configuration;
 namespace InduLink.Runtime
 {
     /// <summary>表示 DeviceHost 管理的一台设备，并代理按点位名称的读写操作。</summary>
-    public sealed class InduLinkHostedDevice : IDisposable, IAsyncDisposable
+    public sealed partial class InduLinkHostedDevice : IDisposable, IAsyncDisposable
     {
         private readonly InduLinkDeviceConfig _config;
         private readonly Action<InduLinkDeviceStateChangedEventArgs> _stateChanged;
@@ -231,6 +231,7 @@ namespace InduLink.Runtime
             {
                 if (_disposeTask != null) return _disposeTask;
                 Interlocked.Exchange(ref _disposed, 1);
+                CloseStreams();
                 return _disposeTask = Task.Run(DisposeCoreAsync);
             }
         }
@@ -293,6 +294,7 @@ namespace InduLink.Runtime
             {
                 if (reconnecting)
                 {
+                    Interlocked.Increment(ref _reconnect_attempts);
                     await StopSubscriptionAsync(cancellationToken).ConfigureAwait(false);
                     if (Device.Client.IsConnected)
                     {
@@ -400,15 +402,38 @@ namespace InduLink.Runtime
         private void OnSubscriptionReceived(DeviceSampleCache samples, SubscriptionEvent args)
         {
             if (!ReferenceEquals(_samples, samples)) return;
-            samples.Update(args.Values);
             try
             {
-                _valuesReceived(new InduLinkDeviceValuesEventArgs(Device.DeviceName, Device.Tags.Tags, args.Values, args.Timestamp));
+                var tags = MatchTags(args.Values);
+                samples.Update(args.Values);
+                if (!ReferenceEquals(_samples, samples)) return;
+                var batch = new InduLinkDeviceValuesEventArgs(
+                    Device.DeviceName, tags, args.Values, args.Timestamp);
+                PublishToStreams(batch);
+                _valuesReceived(batch);
             }
             catch (Exception ex)
             {
                 _logger.Error("Device values event handler failed: " + Device.DeviceName, ex);
             }
+        }
+
+        private IReadOnlyList<InduLinkTag> MatchTags(IReadOnlyList<DataValue> values)
+        {
+            var tags = Device.Tags.Tags;
+            // 整表轮询通常已按点表排序。原生通知和乱序批次必须根据地址重新匹配。
+            if (tags.Count == values.Count)
+            {
+                int index = 0;
+                while (index < tags.Count && tags[index].Address == values[index].Address)
+                    index++;
+                if (index == tags.Count) return tags;
+            }
+
+            var matched = new InduLinkTag[values.Count];
+            for (int i = 0; i < values.Count; i++)
+                matched[i] = Device.Tags.GetByAddress(values[i].Address);
+            return matched;
         }
 
         private void RaiseStateChanged()

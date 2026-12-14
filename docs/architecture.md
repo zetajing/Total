@@ -211,3 +211,32 @@ Cancelled 表示在发起该项前取消。没有自动重放。需要协议原�
 诊断快照增加 WaitingOperations 和 QueueTimeoutCount。前者用于观察设备是否积压请求，
 后者是 TimeoutCount 的子集，统计尚未发送到驱动的超时次数。
 这两个指标只覆盖客户端基类公共单点及批量读写入口。
+
+## 设备监控与慢消费者
+
+实时显示或趋势图可以单独打开异步数据流。下面的消费方法在自己的任务中运行。
+应在设备开始采集之前打开流。取消 token 可结束等待，using 负责解除订阅。
+
+~~~csharp
+var device = host.Get("PLC01");
+const int CAPACITY = 16;
+using var stream = device.OpenValueStream(CAPACITY);
+await foreach (var batch in stream.ReadAllAsync(token))
+{
+    // 原生通知可能只包含本次变化的点位，按同一批次的 Tags 和 Values 配对。
+    for (int i = 0; i < batch.Values.Count; i++)
+    {
+        Console.WriteLine($"{batch.Tags[i].Name} = {batch.Values[i].Value}");
+    }
+}
+~~~
+
+每个流按批次限容，满时淘汰最早的待处理批次。分别查看 PendingBatches 和 DroppedBatches。
+流之间不争抢样本。设备停止、重启及重连时流保留，队列内可能有旧样本，显示前需核对时间和质量。
+释放流或宿主后，已缓冲批次仍可排空。已有 ValuesReceived 事件仍同步执行。
+必须完整保留的生产事件不能使用允许跳帧的流，参见 [本地持久化队列](storage.md)。
+
+GetMonitoringSnapshot() 汇总连接、订阅、重连尝试、收到批次、最近收到时间、
+活动流数及累计淘汰批次。淘汰数按消费者统计，同一批可被多个流分别淘汰。
+LastReceivedUtc 为本机收到通知的时间，变化订阅长期无新值不代表断线。
+Communication 包含读写排队、超时等统计。设备重新加载时重新累计。

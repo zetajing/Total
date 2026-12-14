@@ -398,6 +398,114 @@ namespace InduLink.Tests
             }
         }
 
+        private const string STREAM_DEVICE = "monitor";
+        private const int STREAM_CAPACITY = 2;
+
+        [Test]
+        public async Task CheckSlowStreamDropsOnlyItsOldestBatch()
+        {
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(STREAM_DEVICE);
+                var config = Config(Device(STREAM_DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                var device = host.Get(STREAM_DEVICE);
+                using var slow = device.OpenValueStream(1);
+                using var fast = device.OpenValueStream(STREAM_CAPACITY);
+                await host.StartAsync();
+                client.Publish(GoodValue());
+                client.Publish(GoodValue());
+
+                Assert.AreEqual(1, slow.DroppedBatches);
+                Assert.AreEqual(1, slow.PendingBatches);
+                Assert.AreEqual(STREAM_CAPACITY, fast.PendingBatches);
+                Assert.AreEqual(0, fast.DroppedBatches);
+                slow.Dispose();
+                var snapshot = device.GetMonitoringSnapshot();
+                Assert.AreEqual(1, snapshot.ActiveStreams);
+                Assert.AreEqual(1, snapshot.DroppedBatches);
+                Assert.AreEqual(STREAM_CAPACITY, snapshot.ReceivedBatches);
+                Assert.IsNotNull(snapshot.LastReceivedUtc);
+                Assert.IsTrue(snapshot.HasSubscription);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public async Task CheckStreamDrainsSnapshotAfterHostDisposal()
+        {
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(STREAM_DEVICE);
+                var config = Config(Device(STREAM_DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                var device = host.Get(STREAM_DEVICE);
+                using var stream = device.OpenValueStream(1);
+                await host.StartAsync();
+                var bytes = new byte[] { 1 };
+                var sample = new DataValue("D0", DataType.Int16, bytes, bytes,
+                    QualityStatus.Good, DateTimeOffset.UtcNow, null);
+                client.Publish(sample);
+                // 模拟驱动在回调返回后立即复用内存。
+                bytes[0] = 0;
+                await host.DisposeAsync();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var batches = stream.ReadAllAsync(timeout.Token);
+                await using var reader = batches.GetAsyncEnumerator();
+                Assert.IsTrue(await reader.MoveNextAsync());
+                var value = reader.Current.Values[0];
+                Assert.AreEqual(1, value.RawData[0]);
+                Assert.AreEqual(1, ((byte[])value.Value)[0]);
+                Assert.IsFalse(await reader.MoveNextAsync());
+                Assert.Throws<ObjectDisposedException>(() => device.OpenValueStream(1));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public async Task CheckPartialNotificationUsesReportedAddress()
+        {
+            const string ADDRESS = "D1";
+            const string TAG = "Second";
+            var directory = CreatePointDirectory();
+            try
+            {
+                var tags = new[]
+                {
+                    new InduLinkTag("D0", DataType.Int16, name: "First"),
+                    new InduLinkTag(ADDRESS, DataType.Int16, name: TAG)
+                };
+                var table = new TagTable(tags);
+                table.SaveJson(Path.Combine(directory, "points.json"));
+                var client = new LifecycleClient(STREAM_DEVICE);
+                var config = Config(Device(STREAM_DEVICE));
+                using var host = new InduLinkDeviceHost(config, directory, _ => client);
+                InduLinkDeviceValuesEventArgs received = null;
+                host.ValuesReceived += (_, batch) => received = batch;
+                await host.StartAsync();
+
+                // 原生通知只包含第二个点位，不能套用点表第一行名称。
+                client.Publish(new DataValue(ADDRESS, DataType.Int16, (short)1, null,
+                    QualityStatus.Good, DateTimeOffset.UtcNow, null));
+                Assert.IsNotNull(received);
+                Assert.AreEqual(1, received.Tags.Count);
+                Assert.AreEqual(TAG, received.Tags[0].Name);
+                Assert.AreEqual(ADDRESS, received.Values[0].Address);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         private sealed class LifecycleClient : IInduLinkClient, IHostedReconnectClient
         {
             private EventHandler<SubscriptionEvent> _handler;
