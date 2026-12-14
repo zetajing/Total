@@ -143,6 +143,37 @@ namespace InduLink.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task HideRawReadFailureDetails(bool is_exception)
+        {
+            const string DEVICE = "device";
+            const string ADDRESS = "D99";
+            var directory = CreateDirectory();
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "points.json"),
+                    "{\"tags\":[{\"name\":\"Value\",\"address\":\"D0\",\"type\":\"Int16\"}]}");
+                var fake = new GatewayFakeClient(DEVICE)
+                {
+                    FailureMessage = "Read failed " + ADDRESS,
+                    IsRawException = is_exception
+                };
+                using var host = CreateHost(directory, fake);
+                using var gateway = new InduLinkTagGateway(host);
+                gateway.Options.AllowRawAddressReads = true;
+                var request = new TagGatewayRawReadItem(DEVICE, ADDRESS, DataType.Int16);
+                var result = await gateway.ReadAddressAsync(request);
+                Assert.That(result.Quality, Is.EqualTo(QualityStatus.Bad));
+                Assert.That(result.Address, Is.Null);
+                Assert.That(result.ErrorMessage, Does.Not.Contain(ADDRESS));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         [Test]
         public async Task Gateway_HidesProtocolAddressesFromExternalErrorsByDefault()
         {
@@ -272,11 +303,16 @@ namespace InduLink.Tests
             public int LastReadBatchSize { get; private set; }
             public object LastWriteValue { get; private set; }
             public string FailureMessage { get; set; }
+            public bool IsRawException { get; init; }
             public Task ConnectAsync(CancellationToken cancellationToken) { IsConnected = true; return Task.CompletedTask; }
             public Task DisconnectAsync(CancellationToken cancellationToken) { IsConnected = false; return Task.CompletedTask; }
             public Task<DataValue> ReadAsync(ReadRequest request, CancellationToken cancellationToken)
             {
-                return Task.FromResult(Good(request.Address));
+                if (IsRawException) throw new IOException(FailureMessage);
+                if (FailureMessage == null) return Task.FromResult(Good(request.Address));
+                var bad = new DataValue(request.Address, request.DataType, null, null,
+                    QualityStatus.Bad, DateTimeOffset.UtcNow, FailureMessage);
+                return Task.FromResult(bad);
             }
             public Task<BatchReadResult> ReadManyAsync(IReadOnlyCollection<ReadRequest> requests, CancellationToken cancellationToken)
             {

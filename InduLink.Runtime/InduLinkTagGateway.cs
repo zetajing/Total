@@ -95,72 +95,69 @@ namespace InduLink.Runtime
 
             var requested = items.ToList();
             var results = new TagGatewayValue[requested.Count];
-            var groups = new Dictionary<string, List<ReadWorkItem>>(StringComparer.OrdinalIgnoreCase);
-
-            for (var index = 0; index < requested.Count; index++)
+            var reads = new List<ReadWorkItem>(requested.Count);
+            for (int i = 0; i < requested.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var item = requested[index];
+                var item = requested[i];
                 if (item == null)
                 {
-                    results[index] = TagGatewayValue.Failure(null, null, null, "Read item cannot be null.");
+                    results[i] = TagGatewayValue.Failure(null, null, null,
+                        "Read item cannot be null.");
                     continue;
                 }
 
                 try
                 {
-                    var device = _host.Get(Require(item.DeviceName, nameof(item.DeviceName)));
-                    var tag = device.Device.Tags.Get(Require(item.TagName, nameof(item.TagName)));
-                    if (string.IsNullOrWhiteSpace(tag.Name)) throw new KeyNotFoundException("Only named tags can be read through the gateway.");
-
-                    List<ReadWorkItem> group;
-                    if (!groups.TryGetValue(device.Device.DeviceName, out group))
-                    {
-                        group = new List<ReadWorkItem>();
-                        groups.Add(device.Device.DeviceName, group);
-                    }
-                    group.Add(new ReadWorkItem(index, device, tag));
+                    var name = Require(item.DeviceName, nameof(item.DeviceName));
+                    var device = _host.Get(name).Device;
+                    var tag = device.Tags.Get(Require(item.TagName, nameof(item.TagName)));
+                    reads.Add(new ReadWorkItem(i, device, tag));
                 }
-                catch (Exception ex)
+                catch (Exception error)
                 {
-                    results[index] = TagGatewayValue.Failure(item.DeviceName, item.TagName, null, ex.Message);
+                    results[i] = TagGatewayValue.Failure(
+                        item.DeviceName, item.TagName, null, error.Message);
                 }
             }
 
-            foreach (var group in groups.Values)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    var requests = group.Select(work => new ReadRequest(
-                        work.Device.Device.Client.DeviceId,
-                        work.Tag.Address,
-                        work.Tag.DataType,
-                        work.Tag.Length)).ToList();
-                    var batch = await group[0].Device.Device.Client.ReadManyAsync(requests, cancellationToken).ConfigureAwait(false);
-                    for (var i = 0; i < group.Count; i++)
-                    {
-                        var work = group[i];
-                        results[work.Index] = i < batch.Values.Count
-                            ? CreateValue(work.Device.Device.DeviceName, work.Tag, batch.Values[i])
-                            : TagGatewayValue.Failure(work.Device.Device.DeviceName, work.Tag.Name, work.Tag.DataType, "The device returned fewer values than requested.");
-                    }
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    var error = Options.ExposeRawAddresses ? ex.Message : "Device read failed.";
-                    foreach (var work in group)
-                    {
-                        results[work.Index] = TagGatewayValue.Failure(work.Device.Device.DeviceName, work.Tag.Name, work.Tag.DataType, error);
-                    }
-                }
-            }
-
+            foreach (var group in reads.GroupBy(work => work.Device))
+                await ReadGroupAsync(group.Key, group.ToList(), results, cancellationToken)
+                    .ConfigureAwait(false);
             return Array.AsReadOnly(results);
+        }
+
+        private async Task ReadGroupAsync(
+            InduLinkConfiguredClient device, List<ReadWorkItem> group,
+            TagGatewayValue[] results, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var client = device.Client;
+            var name = device.DeviceName;
+            try
+            {
+                var requests = group.Select(work => new ReadRequest(client.DeviceId,
+                    work.Tag.Address, work.Tag.DataType, work.Tag.Length)).ToList();
+                var batch = await client.ReadManyAsync(requests, token).ConfigureAwait(false);
+                // 按原请求位置回填，跨设备批次及重复点位不能改变返回顺序。
+                for (int i = 0; i < group.Count; i++)
+                {
+                    var work = group[i];
+                    var tag = work.Tag;
+                    results[work.Index] = i < batch.Values.Count
+                        ? CreateValue(name, tag, batch.Values[i])
+                        : TagGatewayValue.Failure(name, tag.Name, tag.DataType,
+                            "The device returned fewer values than requested.");
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception error)
+            {
+                var detail = Options.ExposeRawAddresses ? error.Message : "Device read failed.";
+                foreach (var work in group)
+                    results[work.Index] = TagGatewayValue.Failure(
+                        name, work.Tag.Name, work.Tag.DataType, detail);
+            }
         }
 
         public async Task<IReadOnlyList<TagGatewayWriteResult>> WriteAsync(
@@ -172,109 +169,105 @@ namespace InduLink.Runtime
 
             var requested = items.ToList();
             var results = new TagGatewayWriteResult[requested.Count];
-            var groups = new Dictionary<string, List<WriteWorkItem>>(StringComparer.OrdinalIgnoreCase);
-
-            for (var index = 0; index < requested.Count; index++)
+            var writes = new List<WriteWorkItem>(requested.Count);
+            for (int i = 0; i < requested.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var item = requested[index];
+                var item = requested[i];
                 if (item == null)
                 {
-                    results[index] = TagGatewayWriteResult.Failure(null, null, "Write item cannot be null.");
+                    results[i] = TagGatewayWriteResult.Failure(null, null,
+                        "Write item cannot be null.");
                     continue;
                 }
 
                 try
                 {
-                    if (!Options.EnableRemoteWrites) throw new UnauthorizedAccessException("Remote writes are disabled.");
-                    var device = _host.Get(Require(item.DeviceName, nameof(item.DeviceName)));
-                    var tag = device.Device.Tags.Get(Require(item.TagName, nameof(item.TagName)));
-                    if (string.IsNullOrWhiteSpace(tag.Name)) throw new KeyNotFoundException("Only named tags can be written through the gateway.");
-                    if (!tag.Writable) throw new UnauthorizedAccessException("The requested tag is not writable.");
-
-                    var converted = ConvertValue(item.Value, tag.DataType);
-                    List<WriteWorkItem> group;
-                    if (!groups.TryGetValue(device.Device.DeviceName, out group))
-                    {
-                        group = new List<WriteWorkItem>();
-                        groups.Add(device.Device.DeviceName, group);
-                    }
-                    group.Add(new WriteWorkItem(index, device, tag, converted));
+                    if (!Options.EnableRemoteWrites)
+                        throw new UnauthorizedAccessException("Remote writes are disabled.");
+                    var name = Require(item.DeviceName, nameof(item.DeviceName));
+                    var device = _host.Get(name).Device;
+                    var tag = device.Tags.Get(Require(item.TagName, nameof(item.TagName)));
+                    if (!tag.Writable)
+                        throw new UnauthorizedAccessException("The requested tag is not writable.");
+                    var value = ConvertValue(item.Value, tag.DataType);
+                    writes.Add(new WriteWorkItem(i, device, tag, value));
                 }
-                catch (Exception ex)
+                catch (Exception error)
                 {
-                    results[index] = TagGatewayWriteResult.Failure(item.DeviceName, item.TagName, ex.Message);
+                    results[i] = TagGatewayWriteResult.Failure(
+                        item.DeviceName, item.TagName, error.Message);
                 }
             }
 
-            foreach (var group in groups.Values)
-            {
-                var stopped = false;
-                foreach (var work in group)
-                {
-                    if (stopped || cancellationToken.IsCancellationRequested)
-                    {
-                        results[work.Index] = TagGatewayWriteResult.NotAttempted(work.Device.Device.DeviceName, work.Tag.Name);
-                        continue;
-                    }
-                    try
-                    {
-                        var request = new WriteRequest(
-                            work.Device.Device.Client.DeviceId,
-                            work.Tag.Address,
-                            work.Tag.DataType,
-                            work.Value,
-                            work.Tag.Length);
-                        // Separate writes retain the confirmed outcomes of earlier items.
-                        await work.Device.Device.Client.WriteAsync(request, cancellationToken).ConfigureAwait(false);
-                        results[work.Index] = TagGatewayWriteResult.Success(work.Device.Device.DeviceName, work.Tag.Name);
-                    }
-                    catch (InduLinkWriteUncertainException)
-                    {
-                        results[work.Index] = TagGatewayWriteResult.Uncertain(work.Device.Device.DeviceName, work.Tag.Name);
-                        stopped = true;
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // A custom client may not classify cancellation after dispatch.
-                        // Preserve earlier results and conservatively report this item's outcome.
-                        results[work.Index] = TagGatewayWriteResult.Uncertain(work.Device.Device.DeviceName, work.Tag.Name);
-                        stopped = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        var error = Options.ExposeRawAddresses ? ex.Message : "Device write failed.";
-                        results[work.Index] = TagGatewayWriteResult.Failure(work.Device.Device.DeviceName, work.Tag.Name, error);
-                        stopped = true;
-                    }
-                }
-            }
-
+            foreach (var group in writes.GroupBy(work => work.Device))
+                await WriteGroupAsync(group, results, cancellationToken).ConfigureAwait(false);
             return Array.AsReadOnly(results);
         }
 
-        public async Task<TagGatewayValue> ReadAddressAsync(TagGatewayRawReadItem item, CancellationToken cancellationToken = default)
+        private async Task WriteGroupAsync(IEnumerable<WriteWorkItem> group,
+            TagGatewayWriteResult[] results, CancellationToken token)
+        {
+            // 一台设备写入失败后，保留前面已确认的结果，后续项不再下发。
+            var is_stopped = false;
+            foreach (var work in group)
+            {
+                var name = work.Device.DeviceName;
+                var tag = work.Tag.Name;
+                if (is_stopped || token.IsCancellationRequested)
+                {
+                    results[work.Index] = TagGatewayWriteResult.NotAttempted(name, tag);
+                    continue;
+                }
+
+                try
+                {
+                    await work.Device.WriteAsync(tag, work.Value, token).ConfigureAwait(false);
+                    results[work.Index] = TagGatewayWriteResult.Success(name, tag);
+                }
+                catch (InduLinkWriteUncertainException)
+                {
+                    results[work.Index] = TagGatewayWriteResult.Uncertain(name, tag);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    // 第三方客户端可能无法判断取消前是否已发送。
+                    results[work.Index] = TagGatewayWriteResult.Uncertain(name, tag);
+                }
+                catch (Exception error)
+                {
+                    var detail = Options.ExposeRawAddresses
+                        ? error.Message : "Device write failed.";
+                    results[work.Index] = TagGatewayWriteResult.Failure(name, tag, detail);
+                }
+                is_stopped = !results[work.Index].Succeeded;
+            }
+        }
+
+        public async Task<TagGatewayValue> ReadAddressAsync(
+            TagGatewayRawReadItem item, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
-            if (item == null) throw new ArgumentNullException(nameof(item));
-            if (!Options.AllowRawAddressReads) throw new UnauthorizedAccessException("Raw address reads are disabled.");
+            ArgumentNullException.ThrowIfNull(item);
+            if (!Options.AllowRawAddressReads)
+                throw new UnauthorizedAccessException("Raw address reads are disabled.");
 
-            var device = _host.Get(Require(item.DeviceName, nameof(item.DeviceName)));
-            var request = new ReadRequest(
-                device.Device.Client.DeviceId,
-                Require(item.Address, nameof(item.Address)),
-                item.DataType,
-                item.Length);
-            var value = await device.Device.Client.ReadAsync(request, cancellationToken).ConfigureAwait(false);
-            return new TagGatewayValue(
-                device.Device.DeviceName,
-                null,
-                value.DataType,
-                value.Value,
-                value.Quality,
-                value.Timestamp,
-                value.ErrorMessage,
-                Options.ExposeRawAddresses ? value.Address : null);
+            var device = _host.Get(Require(item.DeviceName, nameof(item.DeviceName))).Device;
+            var request = new ReadRequest(device.Client.DeviceId,
+                Require(item.Address, nameof(item.Address)), item.DataType, item.Length);
+            try
+            {
+                var read = device.Client.ReadAsync(request, cancellationToken);
+                var value = await read.ConfigureAwait(false);
+                return CreateValue(device.DeviceName, null, value);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) when (!Options.ExposeRawAddresses)
+            {
+                // 允许按地址读取并不同时授权公开驱动报错中的内部地址。
+                return TagGatewayValue.Failure(device.DeviceName, null, item.DataType,
+                    "Device read failed.");
+            }
         }
 
         public void Dispose()
@@ -317,7 +310,7 @@ namespace InduLink.Runtime
         {
             return new TagGatewayValue(
                 deviceName,
-                tag.Name,
+                tag?.Name,
                 value.DataType,
                 value.Value,
                 value.Quality,
@@ -405,7 +398,7 @@ namespace InduLink.Runtime
 
         private class ReadWorkItem
         {
-            public ReadWorkItem(int index, InduLinkHostedDevice device, InduLinkTag tag)
+            public ReadWorkItem(int index, InduLinkConfiguredClient device, InduLinkTag tag)
             {
                 Index = index;
                 Device = device;
@@ -413,13 +406,14 @@ namespace InduLink.Runtime
             }
 
             public int Index { get; }
-            public InduLinkHostedDevice Device { get; }
+            public InduLinkConfiguredClient Device { get; }
             public InduLinkTag Tag { get; }
         }
 
         private sealed class WriteWorkItem : ReadWorkItem
         {
-            public WriteWorkItem(int index, InduLinkHostedDevice device, InduLinkTag tag, object value)
+            public WriteWorkItem(int index, InduLinkConfiguredClient device,
+                InduLinkTag tag, object value)
                 : base(index, device, tag)
             {
                 Value = value;
