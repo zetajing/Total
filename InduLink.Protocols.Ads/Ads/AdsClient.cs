@@ -25,11 +25,9 @@ namespace InduLink.Protocols.Ads
         private readonly AdsClientOptions _options;
         private readonly AdsAddressParser _parser;
         private readonly object _clientSync = new object();
-        private readonly object _handleSync = new object();
+        private readonly AdsHandleCache _handle_cache = new();
         private readonly object _notificationSync = new object();
         private readonly SemaphoreSlim _nativeGate = new SemaphoreSlim(1, 1);
-        private readonly Dictionary<string, uint> _variableHandles =
-            new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, NativeSubscriptionRegistration> _nativeSubscriptions =
             new Dictionary<string, NativeSubscriptionRegistration>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<uint, NotificationBinding> _notificationBindings =

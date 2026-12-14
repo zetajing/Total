@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -73,6 +72,7 @@ namespace InduLink.Protocols.Ads
 
                 lock (_clientSync)
                 {
+                    _handle_cache.Attach(client);
                     _adsClient = client;
                     _transportLost = 0;
                 }
@@ -163,28 +163,20 @@ namespace InduLink.Protocols.Ads
             }
         }
 
-        private async Task<uint> GetVariableHandleAsync(BeckhoffAdsClient client, string address, CancellationToken cancellationToken)
+        private async Task<uint> GetVariableHandleAsync(
+            BeckhoffAdsClient client, string address, CancellationToken cancellation_token)
         {
-            lock (_handleSync)
-            {
-                if (_variableHandles.TryGetValue(address, out var cached)) return cached;
-            }
+            if (_handle_cache.TryGet(client, address, out var cached)) return cached;
 
-            var result = await client.CreateVariableHandleAsync(address, cancellationToken).ConfigureAwait(false);
+            var result = await client.CreateVariableHandleAsync(address, cancellation_token)
+                .ConfigureAwait(false);
             EnsureSucceeded(result, "ADS create handle '" + address + "'");
-            uint existing;
-            lock (_handleSync)
-            {
-                if (!_variableHandles.TryGetValue(address, out existing))
-                {
-                    _variableHandles[address] = result.Handle;
-                    return result.Handle;
-                }
-            }
+            if (_handle_cache.TryAdd(client, address, result.Handle)) return result.Handle;
 
-            // 释放重复句柄会调用驱动，不能占用保护整个缓存的锁。
+            // 释放重复或迟到的句柄需要调用驱动，不能占用缓存锁。
             ReleaseHandle(client, result.Handle);
-            return existing;
+            if (_handle_cache.TryGet(client, address, out cached)) return cached;
+            throw new InduLinkConnectionException("ADS 创建句柄时连接已关闭。");
         }
 
         private void ReleaseHandle(BeckhoffAdsClient client, uint handle)
@@ -216,13 +208,7 @@ namespace InduLink.Protocols.Ads
 
         private async Task DeleteVariableHandlesAsync(BeckhoffAdsClient client, CancellationToken cancellationToken)
         {
-            KeyValuePair<string, uint>[] handles;
-            lock (_handleSync)
-            {
-                handles = _variableHandles.ToArray();
-                _variableHandles.Clear();
-            }
-
+            var handles = _handle_cache.Detach(client);
             foreach (var item in handles)
             {
                 try { await client.DeleteVariableHandleAsync(item.Value, cancellationToken).ConfigureAwait(false); }
@@ -233,12 +219,7 @@ namespace InduLink.Protocols.Ads
         private void CloseClient(BeckhoffAdsClient client)
         {
             if (client == null) return;
-            KeyValuePair<string, uint>[] handles;
-            lock (_handleSync)
-            {
-                handles = _variableHandles.ToArray();
-                _variableHandles.Clear();
-            }
+            var handles = _handle_cache.Detach(client);
             foreach (var item in handles)
             {
                 ReleaseHandle(client, item.Value);

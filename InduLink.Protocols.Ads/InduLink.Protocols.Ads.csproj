@@ -10,6 +10,7 @@
     <ProjectReference Include="..\InduLink.Core\InduLink.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="InduLink.Tests" />
     <PackageReference Include="Beckhoff.TwinCAT.Ads" Version="7.0.317" />
   </ItemGroup>
 </Project>
