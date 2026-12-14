@@ -86,16 +86,12 @@ namespace InduLink.Protocols.Mqtt
     }
 
     /// <summary>MQTT 客户端。地址映射为 Topic；写入发布消息，读取返回订阅到的最新消息。</summary>
-    public sealed class MqttClient : InduLinkClientBase, IKeyValueClient, IHostedReconnectClient
+    public sealed partial class MqttClient : InduLinkClientBase, IKeyValueClient, IHostedReconnectClient
     {
         private readonly MqttClientOptions _options;
         private readonly IMqttClient _client;
         private readonly string _clientId;
-        private readonly ConcurrentDictionary<string, byte[]> _latest = new ConcurrentDictionary<string, byte[]>(StringComparer.Ordinal);
-        private readonly ConcurrentQueue<string> _cacheOrder = new ConcurrentQueue<string>();
-        private readonly ConcurrentDictionary<string, TaskCompletionSource<byte[]>> _waiters = new ConcurrentDictionary<string, TaskCompletionSource<byte[]>>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, MqttQualityOfServiceLevel> _subscriptions = new ConcurrentDictionary<string, MqttQualityOfServiceLevel>(StringComparer.Ordinal);
-        private readonly object _cacheSync = new object();
         private readonly object _reconnectSync = new object();
         private CancellationTokenSource _reconnectCancellation = new CancellationTokenSource();
         private Task _reconnectTask = Task.CompletedTask;
@@ -127,7 +123,8 @@ namespace InduLink.Protocols.Mqtt
         public event EventHandler<MqttMessageReceivedEventArgs> MessageReceived;
         public event EventHandler<MqttConnectionChangedEventArgs> ConnectionChanged;
 
-        public override bool IsConnected { get { return _client.IsConnected; } }
+        public override bool IsConnected =>
+            Volatile.Read(ref _connectionReady) != 0 && _client.IsConnected;
 
         public Task SubscribeTopicAsync(string topicFilter, CancellationToken cancellationToken)
         {
@@ -159,8 +156,8 @@ namespace InduLink.Protocols.Mqtt
             return ExecuteExclusiveAsync(async token =>
             {
                 EnsureConnected();
-                var payload = await GetPayloadAsync(key, token).ConfigureAwait(false);
-                return new KeyValueValue(key, payload, true, DateTimeOffset.UtcNow);
+                var sample = await GetSampleAsync(key, token).ConfigureAwait(false);
+                return new KeyValueValue(key, sample.Payload, true, sample.ReceivedUtc);
             }, cancellationToken);
         }
 
@@ -178,8 +175,8 @@ namespace InduLink.Protocols.Mqtt
                 var values = new List<KeyValueValue>(requestedKeys.Length);
                 foreach (var key in requestedKeys)
                 {
-                    var payload = await GetPayloadAsync(key, token).ConfigureAwait(false);
-                    values.Add(new KeyValueValue(key, payload, true, DateTimeOffset.UtcNow));
+                    var sample = await GetSampleAsync(key, token).ConfigureAwait(false);
+                    values.Add(new KeyValueValue(key, sample.Payload, true, sample.ReceivedUtc));
                 }
                 return (IReadOnlyList<KeyValueValue>)values;
             }, cancellationToken);
@@ -273,6 +270,7 @@ namespace InduLink.Protocols.Mqtt
                 Interlocked.Exchange(ref _manualDisconnect, 0);
             }
 
+            ResetSamples();
             var clientOptions = BuildClientOptions();
             using (var timeoutCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
@@ -281,6 +279,9 @@ namespace InduLink.Protocols.Mqtt
                 {
                     await _client.ConnectAsync(clientOptions, timeoutCancellation.Token).ConfigureAwait(false);
                     await RestoreSubscriptionsAsync(timeoutCancellation.Token).ConfigureAwait(false);
+                    timeoutCancellation.Token.ThrowIfCancellationRequested();
+                    if (!_client.IsConnected)
+                        throw new InduLinkConnectionException("MQTT 订阅恢复期间连接已断开。");
                     Volatile.Write(ref _connectionReady, 1);
                     RaiseConnectionChanged(new MqttConnectionChangedEventArgs(true, "Success", null));
                 }
@@ -312,9 +313,12 @@ namespace InduLink.Protocols.Mqtt
         protected override async Task<DataValue> ReadCoreAsync(ReadRequest request, CancellationToken cancellationToken)
         {
             EnsureConnected();
-            var payload = await GetPayloadAsync(request.Address, cancellationToken).ConfigureAwait(false);
-            return new DataValue(request.Address, request.DataType, TextValueCodec.Decode(request.DataType, payload), payload,
-                QualityStatus.Good, DateTimeOffset.UtcNow, null);
+            var sample = await GetSampleAsync(request.Address, cancellationToken)
+                .ConfigureAwait(false);
+            var payload = (byte[])sample.Payload.Clone();
+            var value = TextValueCodec.Decode(request.DataType, payload);
+            return new DataValue(request.Address, request.DataType, value, payload,
+                QualityStatus.Good, sample.ReceivedUtc, null);
         }
 
         protected override async Task WriteCoreAsync(WriteRequest request, CancellationToken cancellationToken)
@@ -322,28 +326,6 @@ namespace InduLink.Protocols.Mqtt
             EnsureConnected();
             await PublishKeyValueAsync(request.Address, TextValueCodec.Encode(request.DataType, request.Value), cancellationToken)
                 .ConfigureAwait(false);
-        }
-
-        private async Task<byte[]> GetPayloadAsync(string key, CancellationToken cancellationToken)
-        {
-            byte[] payload;
-            if (_latest.TryGetValue(key, out payload)) return (byte[])payload.Clone();
-
-            var waiter = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _waiters[key] = waiter;
-            try
-            {
-                await SubscribeInternalAsync(key, ToQos(), cancellationToken).ConfigureAwait(false);
-                _subscriptions[key] = ToQos();
-                using (cancellationToken.Register(() => waiter.TrySetCanceled()))
-                    payload = await waiter.Task.ConfigureAwait(false);
-                return (byte[])payload.Clone();
-            }
-            finally
-            {
-                TaskCompletionSource<byte[]> ignored;
-                _waiters.TryRemove(key, out ignored);
-            }
         }
 
         private async Task PublishKeyValueAsync(string key, byte[] value, CancellationToken cancellationToken)
@@ -422,18 +404,6 @@ namespace InduLink.Protocols.Mqtt
                 await SubscribeInternalAsync(subscription.Key, subscription.Value, cancellationToken).ConfigureAwait(false);
         }
 
-        private Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs args)
-        {
-            Volatile.Write(ref _connectionReady, 0);
-            RaiseConnectionChanged(new MqttConnectionChangedEventArgs(false,
-                string.IsNullOrWhiteSpace(args.ReasonString) ? args.Reason.ToString() : args.ReasonString,
-                args.Exception));
-
-            if (_options.AutoReconnect && Volatile.Read(ref _manualDisconnect) == 0 && Volatile.Read(ref _disposeRequested) == 0)
-                ScheduleReconnect();
-            return Task.CompletedTask;
-        }
-
         private Task OnMessageAsync(MqttApplicationMessageReceivedEventArgs args)
         {
             if (args.ApplicationMessage.PayloadSegment.Count > _options.MaxApplicationMessagePayloadBytes)
@@ -444,36 +414,13 @@ namespace InduLink.Protocols.Mqtt
                 return Task.CompletedTask;
             }
 
-            var bytes = args.ApplicationMessage.PayloadSegment.ToArray();
-            lock (_cacheSync)
-            {
-                if (!_latest.TryAdd(args.ApplicationMessage.Topic, bytes))
-                {
-                    _latest[args.ApplicationMessage.Topic] = bytes;
-                }
-                else
-                {
-                    _cacheOrder.Enqueue(args.ApplicationMessage.Topic);
-                    TrimCache();
-                }
-            }
-            TaskCompletionSource<byte[]> waiter;
-            if (_waiters.TryGetValue(args.ApplicationMessage.Topic, out waiter)) waiter.TrySetResult(bytes);
-
-            RaiseMessageReceived(new MqttMessageReceivedEventArgs(
-                args.ApplicationMessage.Topic,
-                bytes,
-                (int)args.ApplicationMessage.QualityOfServiceLevel,
-                args.ApplicationMessage.Retain));
+            var message = args.ApplicationMessage;
+            var bytes = message.PayloadSegment.ToArray();
+            var notification = new MqttMessageReceivedEventArgs(
+                message.Topic, bytes, (int)message.QualityOfServiceLevel, message.Retain);
+            StoreSample(message.Topic, new TopicSample(bytes, notification.ReceivedUtc));
+            RaiseMessageReceived(notification);
             return Task.CompletedTask;
-        }
-
-        private void TrimCache()
-        {
-            string topic;
-            byte[] ignored;
-            while (_latest.Count > _options.MaxCachedTopics && _cacheOrder.TryDequeue(out topic))
-                _latest.TryRemove(topic, out ignored);
         }
 
         private static MqttClientOptions CloneOptions(MqttClientOptions source)
@@ -511,63 +458,6 @@ namespace InduLink.Protocols.Mqtt
             };
         }
 
-        private void ScheduleReconnect()
-        {
-            lock (_reconnectSync)
-            {
-                if (_reconnectCancellation.IsCancellationRequested || (_reconnectTask != null && !_reconnectTask.IsCompleted)) return;
-                var token = _reconnectCancellation.Token;
-                _reconnectTask = Task.Run(() => ReconnectLoopAsync(token), token);
-            }
-        }
-
-        private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
-        {
-            var delay = _options.ReconnectInitialDelayMilliseconds;
-            while (!cancellationToken.IsCancellationRequested && Volatile.Read(ref _manualDisconnect) == 0 && Volatile.Read(ref _disposeRequested) == 0)
-            {
-                try
-                {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-                    // A transport connection can survive a failed subscription restore.
-                    // Keep retrying until the complete MQTT session is ready.
-                    if (_client.IsConnected && Volatile.Read(ref _connectionReady) != 0) return;
-                    await ConnectAsync(cancellationToken).ConfigureAwait(false);
-                    if (_client.IsConnected && Volatile.Read(ref _connectionReady) != 0) return;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(string.Format("MQTT reconnect failed | Device={0} | RetryIn={1}ms | Error={2}",
-                        DeviceId, delay, ex.Message));
-                }
-
-                delay = (int)Math.Min((long)_options.ReconnectMaxDelayMilliseconds, (long)delay * 2L);
-            }
-        }
-
-        private void EnsureReconnectCancellationAvailable()
-        {
-            lock (_reconnectSync)
-            {
-                if (!_reconnectCancellation.IsCancellationRequested) return;
-                _reconnectCancellation.Dispose();
-                _reconnectCancellation = new CancellationTokenSource();
-                _reconnectTask = Task.CompletedTask;
-            }
-        }
-
-        private void CancelReconnect()
-        {
-            lock (_reconnectSync)
-            {
-                if (!_reconnectCancellation.IsCancellationRequested) _reconnectCancellation.Cancel();
-            }
-        }
-
         private void RaiseMessageReceived(MqttMessageReceivedEventArgs args)
         {
             var handler = MessageReceived;
@@ -591,7 +481,10 @@ namespace InduLink.Protocols.Mqtt
         }
 
         private MqttQualityOfServiceLevel ToQos() { return (MqttQualityOfServiceLevel)_options.QualityOfService; }
-        private void EnsureConnected() { if (!_client.IsConnected) throw new InduLinkConnectionException("MQTT client is not connected."); }
+        private void EnsureConnected()
+        {
+            if (!IsConnected) throw new InduLinkConnectionException("MQTT client is not connected.");
+        }
 
         protected override void DisposeCore()
         {

@@ -19,6 +19,48 @@ namespace InduLink.Tests
     [TestFixture]
     public sealed class MqttBrokerIntegrationTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task KeepMqttSampleBoundToDelivery(bool is_reconnect)
+        {
+            const string USER = "sample-test";
+            const string PASSWORD = "loopback";
+            const string TOPIC = "sample/speed";
+            const int READ_MS = 300;
+            var port = GetFreeTcpPort();
+            var host = IPAddress.Loopback.ToString();
+            using var broker = new MqttBrokerService(new MqttBrokerOptions
+            {
+                BindAddress = host, Port = port,
+                Credentials = new Dictionary<string, string> { [USER] = PASSWORD }
+            });
+            using var client = new MqttClient(new MqttClientOptions
+            {
+                DeviceId = USER, Host = host, Port = port, Username = USER, Password = PASSWORD
+            });
+            var received = new TaskCompletionSource<DateTimeOffset>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            client.MessageReceived += (_, args) => received.TrySetResult(args.ReceivedUtc);
+            await broker.StartAsync(default);
+            await client.ConnectAsync(default);
+            await client.SubscribeTopicAsync(TOPIC, default);
+            // 非保留消息不会在重连后由服务端重新投递。
+            await broker.PublishAsync(TOPIC, Encoding.UTF8.GetBytes("7"), 1, false, default);
+            var timestamp = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (is_reconnect)
+            {
+                await client.DisconnectAsync(default);
+                await client.ConnectAsync(default);
+            }
+            else await Task.Delay(20);
+
+            var request = new ReadRequest(USER, TOPIC, DataType.String,
+                timeout: TimeSpan.FromMilliseconds(READ_MS));
+            var value = await client.ReadAsync(request, default);
+            if (is_reconnect) Assert.That(value.Quality, Is.EqualTo(QualityStatus.Bad));
+            else Assert.That(value.Timestamp, Is.EqualTo(timestamp));
+        }
+
         [Test]
         [Timeout(15000)]
         public async Task Broker_AuthenticatedClientReceivesInjectedMessage()
