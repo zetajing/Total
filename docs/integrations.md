@@ -202,6 +202,10 @@ netsh http add sslcert ipport=0.0.0.0:8088 certhash=<证书指纹> appid="{11111
 
 `InduLink.FileTransfer.Ftp.IFtpFileClient` 基于 FluentFTP，支持连接/断开、健康检查、能力探测、目录浏览/创建、上传/下载/删除/重命名、断点续传、进度、取消和服务端校验和。默认采用“临时文件上传、校验、远端改名”的原子上传流程。
 
+普通下载先写入目标目录中的随机 `.part` 文件，传输及可用的校验完成后再替换目标。取消、校验失败或提交失败时会尝试清理临时文件。
+`Overwrite=false` 在提交时仍生效。需为临时文件预留磁盘空间，进程被强制终止可能留下临时文件。
+`Resume=true` 直接续写目标文件，失败后保留部分数据供下次续传。若服务器不支持校验，仍会提交下载结果，此时 `WasVerified=false`。
+
 客户端默认使用显式 FTPS 和被动模式。明文 FTP 必须同时设置 `UseTls=false` 和 `AllowInsecureFtp=true`。`RemoteRoot` 是客户端可见根目录，路径规范化会拒绝原始或多重 URL 编码的 `..` 越界。
 
 项目不内嵌 FTP Server，也不远程管理 IIS FTP 或 FileZilla；SFTP 属于 SSH 文件传输，v1 不支持。真实 FTP/FTPS 集成测试默认跳过，可设置 `INDUSTRIAL_FTP_TEST_HOST` 后再配置端口、账号、密码、安全级别、根目录和证书指纹执行。
