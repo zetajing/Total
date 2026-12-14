@@ -265,6 +265,38 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task IgnoreLateReadAfterSubscriptionKeyReuse()
+        {
+            const string KEY = "reused";
+            var interval = TimeSpan.FromMinutes(1);
+            var deadline = TimeSpan.FromSeconds(5);
+            using var client = new PollingClient("same-device") { BlockReads = true };
+            await using var scheduler = new PollingScheduler();
+            var request = Request(KEY, client.DeviceId, interval);
+            var old_calls = 0;
+            var replacement = NewSignal();
+            try
+            {
+                await scheduler.SubscribeAsync(client, request,
+                    (_, _) => Interlocked.Increment(ref old_calls), default);
+                await client.ReadStarted.Task.WaitAsync(deadline);
+                // 保留另一条订阅，使旧请求与同名新订阅位于同一个设备轮询循环。
+                var keeper = Request("keeper", client.DeviceId, interval);
+                await scheduler.SubscribeAsync(client, keeper, null, default);
+                await scheduler.UnsubscribeAsync(KEY, default);
+                await scheduler.SubscribeAsync(client, request,
+                    (_, _) => replacement.TrySetResult(true), default);
+            }
+            finally
+            {
+                client.ReleaseRead.TrySetResult(true);
+            }
+
+            await replacement.Task.WaitAsync(deadline);
+            Assert.That(Volatile.Read(ref old_calls), Is.Zero);
+        }
+
+        [Test]
         public async Task StopExpiredBatchBeforeNextWrite()
         {
             const int TIMEOUT_MS = 100;

@@ -196,58 +196,44 @@ namespace InduLink.Runtime.Polling
                 foreach (var registration in due)
                 {
                     _cts.Token.ThrowIfCancellationRequested();
-                    if (!_registrations.ContainsKey(registration.Request.SubscriptionKey))
-                        continue;
-
-                    var values = new List<DataValue>(registration.Request.Items.Count);
-                    foreach (var request in registration.Request.Items)
-                    {
-                        DataValue value;
-                        if (valuesByKey.TryGetValue(new RequestKey(request), out value))
-                        {
-                            values.Add(value);
-                        }
-                        else
-                        {
-                            values.Add(new DataValue(
-                                request.Address,
-                                request.DataType,
-                                null,
-                                null,
-                                QualityStatus.Bad,
-                                DateTimeOffset.UtcNow,
-                                "Polling batch result did not contain the requested item."));
-                        }
-                    }
-
-                    if (!registration.ShouldReport(values))
-                        continue;
-
-                    try
-                    {
-                        var handler = registration.Handler;
-                        if (handler != null)
-                        {
-                            var client = _client;
-                            if (client == null)
-                                throw new OperationCanceledException(_cts.Token);
-                            var previousDispatchingWorker = _dispatchingWorker;
-                            _dispatchingWorker = this;
-                            try
-                            {
-                                handler(client, new SubscriptionEvent(registration.Request.SubscriptionKey, values, now));
-                            }
-                            finally
-                            {
-                                _dispatchingWorker = previousDispatchingWorker;
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.Error("Subscription handler failed | Key=" + registration.Request.SubscriptionKey, ex);
-                    }
+                    DispatchResult(registration, valuesByKey, now);
                 }
+            }
+
+            private void DispatchResult(
+                SubscriptionRegistration registration,
+                IReadOnlyDictionary<RequestKey, DataValue> results,
+                DateTimeOffset timestamp)
+            {
+                var handler = registration.Handler;
+                if (handler == null) return;
+                var values = new List<DataValue>(registration.Request.Items.Count);
+                foreach (var request in registration.Request.Items)
+                {
+                    if (!results.TryGetValue(new RequestKey(request), out var value))
+                    {
+                        value = new DataValue(request.Address, request.DataType, null, null,
+                            QualityStatus.Bad, DateTimeOffset.UtcNow,
+                            "Polling batch result did not contain the requested item.");
+                    }
+                    values.Add(value);
+                }
+                if (!registration.ShouldReport(values)) return;
+
+                // 读操作期间同名订阅可能被替换，即使复用请求对象也必须核对注册实例。
+                var key = registration.Request.SubscriptionKey;
+                if (!_registrations.TryGetValue(key, out var current) ||
+                    !ReferenceEquals(current, registration)) return;
+                var client = _client;
+                if (client == null) throw new OperationCanceledException(_cts.Token);
+                var previous = _dispatchingWorker;
+                _dispatchingWorker = this;
+                try { handler(client, new SubscriptionEvent(key, values, timestamp)); }
+                catch (Exception error)
+                {
+                    _logger.Error("Subscription handler failed | Key=" + key, error);
+                }
+                finally { _dispatchingWorker = previous; }
             }
 
             private async Task<Dictionary<RequestKey, DataValue>> ExecutePollingReadsAsync(
