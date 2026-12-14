@@ -159,6 +159,112 @@ namespace InduLink.Tests
             finally { await gateway.StopAsync(CancellationToken.None); }
         }
 
+        private static InduLinkWebSocketClient CreateSocketClient(
+            int port, InduLinkWebGatewayOptions options)
+        {
+            return new InduLinkWebSocketClient(new InduLinkWebSocketClientOptions
+            {
+                Uri = new Uri($"ws://127.0.0.1:{port}/ws/v1/tags"),
+                ApiKey = options.ApiKey,
+                AutoReconnect = false
+            });
+        }
+
+        [Test]
+        public async Task DeliverSnapshotBeforeChangesArrivingDuringRead()
+        {
+            const double INITIAL = 42.5;
+            const double LATEST = 55;
+            var port = ReserveTcpPort();
+            var options = CreateOptions(port);
+            var fake = new FakeTagGateway();
+            var tag = new TagGatewayReadItem("plc-1", "temperature");
+            var snapshot = await fake.ReadAsync(new[] { tag });
+            fake.ReadHandler = _ =>
+            {
+                // 快照读取完成前已经有两个变化，只允许在首帧后推送最新值。
+                fake.PublishValue(48);
+                fake.PublishValue(LATEST);
+                return Task.FromResult(snapshot);
+            };
+
+            using var gateway = new InduLinkWebGateway(fake, options);
+            using var client = CreateSocketClient(port, options);
+            var messages = System.Threading.Channels.Channel.CreateUnbounded<JObject>();
+            client.MessageReceived += (_, args) =>
+                messages.Writer.TryWrite(JObject.Parse(args.Text));
+            await gateway.StartAsync(default);
+            await client.ConnectAsync(default);
+            var item = new JObject { ["device"] = tag.DeviceName, ["tag"] = tag.TagName };
+            var command = new JObject { ["type"] = "subscribe", ["items"] = new JArray(item) };
+            await client.SendTextAsync(command.ToString(), default);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var first = await messages.Reader.ReadAsync(timeout.Token);
+            var second = await messages.Reader.ReadAsync(timeout.Token);
+            Assert.That((string)first["type"], Is.EqualTo("snapshot"));
+            Assert.That((double)first["items"][0]["value"], Is.EqualTo(INITIAL));
+            Assert.That((string)second["type"], Is.EqualTo("change"));
+            Assert.That((double)second["items"][0]["value"], Is.EqualTo(LATEST));
+        }
+
+        [Test]
+        public async Task StopWithIdleUpgradedConnectionAndRestart()
+        {
+            var port = ReserveTcpPort();
+            var options = CreateOptions(port);
+            using var gateway = new InduLinkWebGateway(new FakeTagGateway(), options);
+            using var client = CreateSocketClient(port, options);
+            var ready = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            client.MessageReceived += (_, _) => ready.TrySetResult(true);
+            var deadline = TimeSpan.FromSeconds(5);
+            await gateway.StartAsync(default);
+            await client.ConnectAsync(default);
+            // 等首条响应，确保升级请求已结束，随后由服务端单独发起停止。
+            await client.SendTextAsync("{\"type\":\"ping\"}", default);
+            await ready.Task.WaitAsync(deadline);
+            await gateway.StopAsync(default).WaitAsync(deadline);
+            Assert.That(gateway.WebSocketSessions, Is.Empty);
+            await gateway.StartAsync(default);
+            Assert.That(gateway.IsRunning, Is.True);
+            await gateway.StopAsync(default).WaitAsync(deadline);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RejectFailedSubscriptionWithoutLeavingPushActive(bool fail_read)
+        {
+            var port = ReserveTcpPort();
+            var fake = new FakeTagGateway();
+            var options = CreateOptions(port);
+            if (fail_read)
+                fake.ReadHandler = _ => throw new InvalidOperationException("snapshot failed");
+            using var gateway = new InduLinkWebGateway(fake, options);
+            using var client = CreateSocketClient(port, options);
+            var rejected = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var changed = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            client.MessageReceived += (_, args) =>
+            {
+                var type = (string)JObject.Parse(args.Text)["type"];
+                if (type == "error") rejected.TrySetResult(true);
+                if (type == "change") changed.TrySetResult(true);
+            };
+            await gateway.StartAsync(default);
+            await client.ConnectAsync(default);
+            var items = new JArray(new JObject { ["device"] = "plc-1", ["tag"] = "temperature" });
+            if (!fail_read)
+                items.Add(new JObject { ["device"] = "plc-1", ["tag"] = "missing" });
+            var command = new JObject { ["type"] = "subscribe", ["items"] = items };
+            await client.SendTextAsync(command.ToString(), default);
+            await rejected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // 失败的订阅不应继续接收前面校验成功的点位。
+            fake.PublishValue(55);
+            await Task.Delay(300);
+            Assert.That(changed.Task.IsCompleted, Is.False);
+        }
+
         [Test]
         public async Task WebSocket_SubscribeSendsSnapshot_ThenOnlyChangedValues()
         {

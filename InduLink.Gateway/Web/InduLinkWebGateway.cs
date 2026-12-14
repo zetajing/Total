@@ -21,7 +21,7 @@ using Newtonsoft.Json.Serialization;
 namespace InduLink.Web.Gateway
 {
     /// <summary>基于 HTTP.sys 的工业 Tag WebAPI 与实时 WebSocket 网关。</summary>
-    public sealed class InduLinkWebGateway : IInduLinkWebGateway
+    public sealed partial class InduLinkWebGateway : IInduLinkWebGateway
     {
         private readonly IInduLinkTagGateway _tagGateway;
         private readonly InduLinkWebGatewayOptions _options;
@@ -109,9 +109,11 @@ namespace InduLink.Web.Gateway
                 _stopSource = null;
                 _acceptTask = null;
                 _heartbeatTask = null;
-                try { _listener?.Close(); } catch { }
-                _listener = null;
+                // 先中止挂起的收发，再释放 HTTP.sys 监听器，避免已失效的连接等待握手。
                 stopSource.Cancel();
+                try { _listener?.Close(); }
+                catch (Exception error) { _logger.Error("Web listener close failed.", error); }
+                _listener = null;
             }
             finally { _lifecycleGate.Release(); }
 
@@ -172,7 +174,11 @@ namespace InduLink.Web.Gateway
             using (var requestSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 requestSource.CancelAfter(_options.RequestTimeout);
-                try { await HandleContextAsync(context, requestSource.Token).ConfigureAwait(false); }
+                try
+                {
+                    await HandleContextAsync(context, requestSource.Token, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 catch (Exception ex)
                 {
                     _logger.Error("Industrial Web gateway request failed unexpectedly.", ex);
@@ -182,7 +188,8 @@ namespace InduLink.Web.Gateway
             }
         }
 
-        private async Task HandleContextAsync(HttpListenerContext context, CancellationToken cancellationToken)
+        private async Task HandleContextAsync(HttpListenerContext context,
+            CancellationToken cancellationToken, CancellationToken gateway_token)
         {
             var statusCode = 500;
             var path = NormalizePath(context.Request.Url.AbsolutePath);
@@ -206,7 +213,8 @@ namespace InduLink.Web.Gateway
                 {
                     if (!string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase) || !context.Request.IsWebSocketRequest)
                         throw new GatewayHttpException(400, "websocket_upgrade_required", "A WebSocket upgrade request is required.");
-                    await UpgradeWebSocketAsync(context, cancellationToken).ConfigureAwait(false);
+                    await UpgradeWebSocketAsync(context, cancellationToken, gateway_token)
+                        .ConfigureAwait(false);
                     statusCode = 101;
                     return;
                 }
@@ -320,7 +328,8 @@ namespace InduLink.Web.Gateway
             }
         }
 
-        private async Task UpgradeWebSocketAsync(HttpListenerContext context, CancellationToken cancellationToken)
+        private async Task UpgradeWebSocketAsync(HttpListenerContext context,
+            CancellationToken cancellationToken, CancellationToken gateway_token)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Interlocked.Increment(ref _admittedSessions) > Options.MaxWebSocketSessions)
@@ -342,7 +351,8 @@ namespace InduLink.Web.Gateway
                 session = new GatewaySession(
                     new WebSocketSessionInfo(id, remote, DateTimeOffset.UtcNow),
                     new ManagedWebSocket(accepted.WebSocket, Options.MaxWebSocketMessageBytes, Options.ReceiveBufferBytes),
-                    cancellationToken);
+                    // HTTP 请求结束即释放其超时源，会话必须直接跟随网关生命周期。
+                    gateway_token);
                 if (!_sessions.TryAdd(id, session))
                 {
                     session.Connection.Dispose();
@@ -433,33 +443,11 @@ namespace InduLink.Web.Gateway
                 ValidateItems(command.Items);
                 if (string.Equals(command.Type, "subscribe", StringComparison.OrdinalIgnoreCase))
                 {
-                    var uniqueItems = command.Items
-                        .GroupBy(item => SubscriptionKey(item.Device, item.Tag), StringComparer.OrdinalIgnoreCase)
-                        .Select(group => group.First())
-                        .ToList();
-                    var additions = uniqueItems.Count(item => !session.Subscriptions.ContainsKey(SubscriptionKey(item.Device, item.Tag)));
-                    if (session.Subscriptions.Count + additions > _options.MaxSubscriptionsPerSession)
-                        throw new InvalidOperationException("The session subscription limit has been reached.");
-
-                    foreach (var item in uniqueItems)
-                    {
-                        EnsureConfiguredTag(item.Device, item.Tag);
-                        session.Subscriptions.TryAdd(SubscriptionKey(item.Device, item.Tag), new GatewaySubscription(item.Device, item.Tag));
-                    }
-                    var values = await _tagGateway.ReadAsync(uniqueItems.Select(item => new TagGatewayReadItem(item.Device, item.Tag)).ToList(), cancellationToken).ConfigureAwait(false);
-                    RememberSnapshot(session, values);
-                    await SendJsonAsync(session, new { type = "snapshot", correlationId = command.CorrelationId, items = values, timestampUtc = DateTimeOffset.UtcNow }, cancellationToken).ConfigureAwait(false);
+                    await SubscribeAsync(session, command, cancellationToken).ConfigureAwait(false);
                 }
                 else if (string.Equals(command.Type, "unsubscribe", StringComparison.OrdinalIgnoreCase))
                 {
-                    foreach (var item in command.Items)
-                    {
-                        GatewaySubscription removed;
-                        var key = SubscriptionKey(item.Device, item.Tag);
-                        session.Subscriptions.TryRemove(key, out removed);
-                        string ignored;
-                        session.ValueSignatures.TryRemove(key, out ignored);
-                    }
+                    RemoveSubscriptions(session, command.Items);
                     await SendJsonAsync(session, new { type = "unsubscribed", correlationId = command.CorrelationId, items = command.Items, timestampUtc = DateTimeOffset.UtcNow }, cancellationToken).ConfigureAwait(false);
                 }
                 else
@@ -470,22 +458,6 @@ namespace InduLink.Web.Gateway
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
                 await SendSocketErrorAsync(session, command.CorrelationId, "invalid_subscription", ex.Message, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private void TagGatewayOnValuesChanged(object sender, TagGatewayValuesChangedEventArgs args)
-        {
-            foreach (var session in _sessions.Values)
-            {
-                if (Volatile.Read(ref session.IsClosing) != 0) continue;
-                var queued = false;
-                foreach (var value in args.Values.Where(value => value != null && !string.IsNullOrWhiteSpace(value.TagName)))
-                {
-                    if (!IsChangedForSession(session, value)) continue;
-                    session.PendingValues[SubscriptionKey(value.DeviceName, value.TagName)] = value;
-                    queued = true;
-                }
-                if (queued) SignalPush(session);
             }
         }
 
@@ -537,7 +509,8 @@ namespace InduLink.Web.Gateway
         private static void SignalPush(GatewaySession session)
         {
             if (Volatile.Read(ref session.IsClosing) != 0 || session.PushSignal.CurrentCount != 0) return;
-            try { session.PushSignal.Release(); } catch (SemaphoreFullException) { }
+            try { session.PushSignal.Release(); }
+            catch (SemaphoreFullException) { return; }
         }
 
         private async Task HeartbeatLoopAsync(CancellationToken cancellationToken)
@@ -578,27 +551,6 @@ namespace InduLink.Web.Gateway
             }
         }
 
-        private void RememberSnapshot(GatewaySession session, IEnumerable<TagGatewayValue> values)
-        {
-            foreach (var value in values.Where(item => item != null && !string.IsNullOrWhiteSpace(item.TagName)))
-                session.ValueSignatures[SubscriptionKey(value.DeviceName, value.TagName)] = CreateValueSignature(value);
-        }
-
-        private bool IsChangedForSession(GatewaySession session, TagGatewayValue value)
-        {
-            var key = SubscriptionKey(value.DeviceName, value.TagName);
-            if (!session.Subscriptions.ContainsKey(key)) return false;
-            var signature = CreateValueSignature(value);
-            while (true)
-            {
-                string previous;
-                if (!session.ValueSignatures.TryGetValue(key, out previous))
-                    return session.ValueSignatures.TryAdd(key, signature);
-                if (string.Equals(previous, signature, StringComparison.Ordinal)) return false;
-                if (session.ValueSignatures.TryUpdate(key, signature, previous)) return true;
-            }
-        }
-
         private string CreateValueSignature(TagGatewayValue value)
         {
             return JsonConvert.SerializeObject(new
@@ -610,23 +562,31 @@ namespace InduLink.Web.Gateway
             }, _jsonSettings);
         }
 
-        private async Task CloseSessionAsync(GatewaySession session, WebSocketCloseStatus status, string description, CancellationToken cancellationToken)
+        private async Task CloseSessionAsync(GatewaySession session, WebSocketCloseStatus status,
+            string description, CancellationToken cancellationToken)
         {
             if (Interlocked.CompareExchange(ref session.IsClosing, 1, 0) != 0) return;
-            session.StopSource.Cancel();
+            var is_stopping = session.StopSource.IsCancellationRequested;
             try
             {
-                using (var closeSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-                {
-                    closeSource.CancelAfter(_options.CloseHandshakeTimeout);
-                    try { await session.Connection.CloseAsync(status, description, closeSource.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
-                }
+                session.StopSource.Cancel();
+                // 宿主停止时接收操作已取消，不能再依赖对端回复关闭帧。
+                if (is_stopping) return;
+                using var deadline =
+                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(_options.CloseHandshakeTimeout);
+                await session.Connection.CloseAsync(status, description, deadline.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.Warn("WebSocket close handshake cancelled: " + session.Info.Id);
             }
             finally
             {
                 GatewaySession removed;
-                if (_sessions.TryRemove(session.Info.Id, out removed)) Interlocked.Decrement(ref _admittedSessions);
+                if (_sessions.TryRemove(session.Info.Id, out removed))
+                    Interlocked.Decrement(ref _admittedSessions);
                 session.Connection.Dispose();
             }
         }
@@ -825,6 +785,10 @@ namespace InduLink.Web.Gateway
 
         private sealed class GatewaySession
         {
+            internal readonly object SubscriptionSync = new();
+            internal readonly Dictionary<string, TagGatewayValue> Staged =
+                new(StringComparer.OrdinalIgnoreCase);
+
             internal GatewaySession(WebSocketSessionInfo info, ManagedWebSocket connection, CancellationToken gatewayCancellationToken)
             {
                 Info = info;
