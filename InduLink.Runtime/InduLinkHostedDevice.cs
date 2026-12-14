@@ -72,7 +72,9 @@ namespace InduLink.Runtime
             var samples = _samples;
             if (samples == null || !IsStarted || !Device.Client.IsConnected) return false;
             if (!samples.TryGetFresh(name, max_age, out value)) return false;
-            if (ReferenceEquals(samples, _samples)) return true;
+            // 复制数组时可能已经断线或切换订阅，返回前重新核对连接归属。
+            if (ReferenceEquals(samples, _samples) && IsStarted && Device.Client.IsConnected)
+                return true;
             value = default;
             return false;
         }
