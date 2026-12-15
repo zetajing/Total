@@ -39,7 +39,34 @@ dotnet test InduLink.Tests/InduLink.Tests.csproj -c Release
 dotnet test InduLink.Demo.Tests/InduLink.Demo.Tests.csproj -c Release
 ```
 
-只连接一种协议时，直接引用对应模块并使用客户端的快速创建入口：
+### 一台西门子 PLC
+
+只需引用 `InduLink.Protocols.S7` 项目。以下示例从已配置为 REAL 的地址读取一次。
+
+```csharp
+using InduLink.Protocols.S7;
+using InduLink.Runtime;
+
+// S7-1500 改用 Create1500。请先核对 PLC 地址和 DB 偏移。
+await using var plc = SiemensS7Client.Create1200("192.168.1.20");
+await plc.ConnectAsync();
+float temperature = await plc.ReadFloatAsync("DB1.DBD8");
+Console.WriteLine(temperature);
+```
+
+两个快捷方法都使用 Rack 0、Slot 1。已有的 `Create(host)` 默认选择 S7-1200，
+需要指定机架和槽号时继续用 `Create`，需要调整超时和重试时用 `SiemensS7ClientOptions`。
+
+[连续只读示例](samples/S7QuickStart/Program.cs) 可从仓库根目录运行，参数依次为型号、地址、REAL 点位。
+
+```powershell
+dotnet run --project samples/S7QuickStart -- 1500 192.168.1.20 DB1.DBD8
+```
+
+先核对[设备设置和地址表](docs/protocol-console.md#siemens-s7)。读取完成后等待一秒再读，
+按 Ctrl+C 退出。连接失败或读取异常时程序报错退出，不在后台持续重连。
+
+### 一台 Modbus TCP 设备
 
 ```csharp
 using InduLink.Protocols.Modbus;
