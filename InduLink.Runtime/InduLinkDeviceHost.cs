@@ -31,7 +31,8 @@ namespace InduLink.Runtime
         private int _disposed;
         private readonly TimeSpan _shutdownTimeout;
         private readonly SemaphoreSlim _reconnect_slots;
-        private Task _disposeTask;
+        private readonly object _dispose_sync = new();
+        private Task _dispose_task;
 
         /// <summary>使用已解析配置创建设备主机，clientFactory 可用于自定义协议客户端或测试。</summary>
         public InduLinkDeviceHost(
@@ -259,14 +260,23 @@ namespace InduLink.Runtime
         /// <summary>异步停止设备主机并释放全部底层协议客户端。</summary>
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            Task cleanup;
+            lock (_dispose_sync)
             {
-                return;
+                // 标记关闭和发布任务必须同步，避免后来的调用方误判设备已释放。
+                if (_dispose_task == null)
+                {
+                    Volatile.Write(ref _disposed, 1);
+                    _dispose_task = Task.Run(DisposeCoreAsync);
+                }
+                cleanup = _dispose_task;
             }
 
-            _disposeTask = Task.Run(DisposeCoreAsync);
-            try { await _disposeTask.WaitAsync(_shutdownTimeout).ConfigureAwait(false); }
-            catch (TimeoutException ex) { _logger.Error("Device host disposal deferred until active tasks finish.", ex); }
+            try { await cleanup.WaitAsync(_shutdownTimeout).ConfigureAwait(false); }
+            catch (TimeoutException error)
+            {
+                _logger.Error("Device host disposal deferred until active tasks finish.", error);
+            }
         }
 
         private async Task DisposeCoreAsync()

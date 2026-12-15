@@ -299,6 +299,43 @@ namespace InduLink.Tests
             return new DataValue("D0", DataType.Int16, 1, null, QualityStatus.Good, DateTimeOffset.UtcNow, null);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task WaitForSharedCleanupWhenHostDisposalOverlaps(bool has_timed_out)
+        {
+            const string DEVICE = "dispose";
+            const int BUDGET_MS = 500;
+            var directory = CreatePointDirectory();
+            var gate = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var client = new LifecycleClient(DEVICE) { DisconnectGate = gate.Task };
+                var options = new InduLinkDeviceHostOptions
+                {
+                    ShutdownTimeout = TimeSpan.FromMilliseconds(BUDGET_MS)
+                };
+                var host = new InduLinkDeviceHost(
+                    Config(Device(DEVICE)), directory, _ => client, options: options);
+                await host.StartAsync();
+                var first = host.DisposeAsync().AsTask();
+                if (has_timed_out) await first;
+                var second = host.DisposeAsync().AsTask();
+                // 首次等待超时也不能让第二次调用跳过尚未完成的清理。
+                var has_returned_early = second.IsCompleted || client.Disposed;
+                gate.SetResult(true);
+                await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.That(has_returned_early, Is.False);
+                Assert.That(client.Disposed, Is.True);
+                Assert.That(client.UnsubscribeCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                gate.TrySetResult(true);
+                Directory.Delete(directory, true);
+            }
+        }
+
         [Test]
         public async Task CheckRestartAfterStopTimeout()
         {
