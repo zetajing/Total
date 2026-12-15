@@ -31,6 +31,34 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public void KeepFailureSummaryAfterRecovery()
+        {
+            const int TIMEOUT_MS = 500;
+            using var client = new DelayedClient(TIMEOUT_MS, 0);
+            Assert.That(client.GetDiagnosticSnapshot().MostRecentFailure, Is.Null);
+            client.AddSample(false);
+            var failed = client.GetDiagnosticSnapshot();
+            var failure = failed.MostRecentFailure;
+            Assert.That(failure.OccurredUtc, Is.EqualTo(failed.LastOperationUtc));
+            Assert.That(failure.Category, Is.EqualTo(InduLinkFailureCategory.Timeout));
+            Assert.That(failure.IsTimeout, Is.True);
+            Assert.That(failure.IsQueueTimeout, Is.False);
+
+            client.AddSample(true);
+            var recovered = client.GetDiagnosticSnapshot();
+            Assert.That(recovered.LastError, Is.Null);
+            Assert.That(recovered.LastFailureCategory, Is.EqualTo(InduLinkFailureCategory.None));
+            Assert.That(recovered.ConsecutiveFailures, Is.Zero);
+            Assert.That(recovered.MostRecentFailure, Is.EqualTo(failure));
+
+            // 后续失败只能更新新快照，不能改变界面持有的旧快照。
+            client.AddSample(false);
+            var latest = client.GetDiagnosticSnapshot();
+            Assert.That(latest.MostRecentFailure, Is.Not.SameAs(failure));
+            Assert.That(recovered.MostRecentFailure, Is.SameAs(failure));
+        }
+
+        [Test]
         public async Task DefaultTimeout_ReturnsBadValueAndUpdatesDiagnostics()
         {
             using (var client = new DelayedClient(40, 200))

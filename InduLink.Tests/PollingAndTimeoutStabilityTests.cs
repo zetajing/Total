@@ -309,7 +309,13 @@ namespace InduLink.Tests
                 Assert.ThrowsAsync<InduLinkQueueTimeoutException>(() =>
                     client.ReadSpecialAsync(request, stop.Token));
                 Assert.That(client.SecondReadEntered.Task.IsCompleted, Is.False);
-                Assert.That(client.GetDiagnosticSnapshot().QueueTimeoutCount, Is.EqualTo(1));
+                var snapshot = client.GetDiagnosticSnapshot();
+                Assert.That(snapshot.QueueTimeoutCount, Is.EqualTo(1));
+                var failure = snapshot.MostRecentFailure;
+                Assert.That(failure.IsQueueTimeout, Is.True);
+                Assert.That(failure.IsTimeout, Is.True);
+                Assert.That(failure.ElapsedMilliseconds,
+                    Is.EqualTo(snapshot.LastOperationElapsedMilliseconds));
             }
             finally
             {

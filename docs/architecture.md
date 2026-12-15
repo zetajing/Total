@@ -252,6 +252,12 @@ Cancelled 表示在发起该项前取消。没有自动重放。需要协议原�
 后者是 TimeoutCount 的子集，统计尚未发送到驱动的超时次数。
 这两个指标只覆盖客户端基类公共单点及批量读写入口。
 
+客户端基类的 `GetDiagnosticSnapshot().MostRecentFailure` 保留最近一次计入
+`FailedOperations` 的失败摘要。首次失败前为 null，成功后仍保留，客户端重建后清空。
+`OccurredUtc` 是记录失败的 UTC 时间，`ElapsedMilliseconds` 是该次操作耗时。
+`IsQueueTimeout` 为 true 表示请求尚未发往设备。当前状态仍看健康快照，
+不要用历史故障判断设备是否在线。部分点位异常但计为成功的批次不会覆盖这条摘要。
+
 ## 设备监控与慢消费者
 
 实时显示或趋势图可以单独打开异步数据流。下面的消费方法在自己的任务中运行。

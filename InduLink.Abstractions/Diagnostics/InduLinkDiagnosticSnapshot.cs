@@ -15,6 +15,14 @@ namespace InduLink.Diagnostics
         Unknown = 6,
     }
 
+    /// <summary>只保留最近一次失败的分类和时序，避免长期持有驱动异常及报文。</summary>
+    public sealed record OperationFailureSnapshot(
+        DateTimeOffset OccurredUtc,
+        InduLinkFailureCategory Category,
+        long ElapsedMilliseconds,
+        bool IsTimeout,
+        bool IsQueueTimeout);
+
     /// <summary>客户端从创建至当前时刻累计形成的只读诊断快照。</summary>
     public sealed class InduLinkDiagnosticSnapshot
     {
@@ -48,6 +56,9 @@ namespace InduLink.Diagnostics
         public int ConsecutiveFailures { get; private set; }
         public long LastOperationElapsedMilliseconds { get; private set; }
         public InduLinkFailureCategory LastFailureCategory { get; private set; }
+        /// <summary>恢复成功后仍可查询。未记录过失败时为 null。</summary>
+        public OperationFailureSnapshot MostRecentFailure { get; init; }
+
         public string LastError { get; private set; }
         public DateTimeOffset? LastOperationUtc { get; private set; }
         public long SerialPortOpenFailureCount { get; private set; }

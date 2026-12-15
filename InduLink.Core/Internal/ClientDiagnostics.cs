@@ -13,6 +13,7 @@ internal sealed class ClientDiagnostics
     private DateTimeOffset? _last_success;
     private DateTimeOffset? _last_operation;
     private string _last_error;
+    private OperationFailureSnapshot _most_recent_failure;
     private int _consecutive_failures;
     private long _successes;
     private long _failures;
@@ -49,17 +50,21 @@ internal sealed class ClientDiagnostics
     {
         var category = ClassifyFailure(error);
         bool is_timeout = IsTimeoutFailure(error);
+        var is_queue_timeout = error is InduLinkQueueTimeoutException;
         var message = error?.Message;
         lock (_sync)
         {
             _failures++;
             _consecutive_failures++;
             if (is_timeout) _timeouts++;
-            if (error is InduLinkQueueTimeoutException) _queue_timeouts++;
+            if (is_queue_timeout) _queue_timeouts++;
             _elapsed_ms = elapsed_ms;
             _category = category;
             _last_operation = DateTimeOffset.UtcNow;
             _last_error = message;
+            // 与计数共用同一把锁和时间戳，避免并发读取到另一笔操作的耗时。
+            _most_recent_failure = new OperationFailureSnapshot(
+                _last_operation.Value, category, elapsed_ms, is_timeout, is_queue_timeout);
             if (is_connection_failure) _status = ConnectionStatus.Faulted;
         }
     }
@@ -95,6 +100,7 @@ internal sealed class ClientDiagnostics
                 _consecutive_failures, _elapsed_ms, _category, _last_error, _last_operation,
                 _port_failures, _response_timeouts, _frame_errors)
             {
+                MostRecentFailure = _most_recent_failure,
                 WaitingOperations = waiting,
                 QueueTimeoutCount = _queue_timeouts
             };
