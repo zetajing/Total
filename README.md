@@ -66,6 +66,18 @@ dotnet run --project samples/S7QuickStart -- 1500 192.168.1.20 DB1.DBD8
 先核对[设备设置和地址表](docs/protocol-console.md#siemens-s7)。读取完成后等待一秒再读，
 按 Ctrl+C 退出。连接失败或读取异常时程序报错退出，不在后台持续重连。
 
+#### WinForms 单台采集
+
+用 Visual Studio 打开 [S7WinForms.csproj](samples/S7WinForms/S7WinForms.csproj)，
+或在仓库根目录运行 `dotnet run --project samples/S7WinForms`。
+
+选择 S7-1200 或 S7-1500，填写 PLC 地址，核对 REAL 点位后点击“连接并采集”。
+示例使用 Rack 0、Slot 1，默认点位 DB1.DBD8 仅作示例。每次读取完成后等待一秒。
+停止、读取异常或关闭窗体时释放客户端。异常后需手动重新连接。
+
+调试时从 [MainForm.cs](samples/S7WinForms/MainForm.cs) 的 StartReading 开始，
+在 ReadUntilStoppedAsync 中查看连接和读取，在 RequestClose 中查看退出流程。
+
 ### 一台 Modbus TCP 设备
 
 ```csharp
