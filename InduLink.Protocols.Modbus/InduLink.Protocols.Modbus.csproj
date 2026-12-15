@@ -6,6 +6,7 @@
     <AssemblyName>InduLink.Protocols.Modbus</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="InduLink.Tests" />
     <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
     <ProjectReference Include="..\InduLink.Core\InduLink.Core.csproj" />
     <ProjectReference Include="..\InduLink.Protocols.Common\InduLink.Protocols.Common.csproj" />

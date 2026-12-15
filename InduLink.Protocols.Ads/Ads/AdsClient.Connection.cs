@@ -230,10 +230,11 @@ namespace InduLink.Protocols.Ads
         private async Task CloseClientAsync(BeckhoffAdsClient client, CancellationToken cancellationToken)
         {
             if (client == null) return;
-            await DeleteVariableHandlesAsync(client, cancellationToken).ConfigureAwait(false);
             try
             {
-                if (client.IsConnected) await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+                await DeleteVariableHandlesAsync(client, cancellationToken).ConfigureAwait(false);
+                if (client.IsConnected)
+                    await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) { Logger.Warn("ADS client disconnect failed: " + ex.Message); }
             finally
@@ -247,21 +248,40 @@ namespace InduLink.Protocols.Ads
             var handles = _handle_cache.Detach(client);
             foreach (var item in handles)
             {
-                try { await client.DeleteVariableHandleAsync(item.Value, cancellationToken).ConfigureAwait(false); }
-                catch (Exception ex) { Logger.Warn("ADS variable handle cleanup failed | Address=" + item.Key + " | " + ex.Message); }
+                try
+                {
+                    await client.DeleteVariableHandleAsync(item.Value, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    // 单个句柄可能已经失效，仍需释放其余句柄。
+                    Logger.Warn($"ADS variable handle cleanup failed | Address={item.Key} | " +
+                        error.Message);
+                }
             }
         }
 
         private void CloseClient(BeckhoffAdsClient client)
         {
             if (client == null) return;
-            var handles = _handle_cache.Detach(client);
-            foreach (var item in handles)
+            try
             {
-                ReleaseHandle(client, item.Value);
+                var handles = _handle_cache.Detach(client);
+                foreach (var item in handles)
+                    ReleaseHandle(client, item.Value);
+
+                if (client.IsConnected) client.Disconnect();
             }
-            try { if (client.IsConnected) client.Disconnect(); } catch (Exception ex) { Logger.Warn("ADS client disconnect failed: " + ex.Message); }
-            DetachAndDisposeClient(client);
+            catch (Exception error)
+            {
+                Logger.Warn("ADS client disconnect failed: " + error.Message);
+            }
+            finally
+            {
+                // 同步超时清理和异步断开都必须解绑事件。
+                DetachAndDisposeClient(client);
+            }
         }
 
         private void DetachAndDisposeClient(BeckhoffAdsClient client)
@@ -278,7 +298,8 @@ namespace InduLink.Protocols.Ads
             catch (Exception error) { Logger.Warn("ADS 解除连接事件失败，" + error.Message); }
             try { client.AdsNotificationEx -= _notificationHandler; }
             catch (Exception error) { Logger.Warn("ADS 解除通知失败，" + error.Message); }
-            try { client.Dispose(); } catch (Exception ex) { Logger.Warn("ADS client dispose failed: " + ex.Message); }
+            try { client.Dispose(); }
+            catch (Exception error) { Logger.Warn("ADS client dispose failed: " + error.Message); }
         }
 
         private BeckhoffAdsClient GetConnectedClient()

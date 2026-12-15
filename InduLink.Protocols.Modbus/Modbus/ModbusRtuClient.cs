@@ -56,8 +56,6 @@ namespace InduLink.Protocols.Modbus
             if (request.Length < 4) throw new ArgumentException("Modbus RTU 请求长度不能少于 4 字节。", nameof(requestFrame));
             if (!ModbusRtuFrameCodec.HasValidCrc(request)) throw new ArgumentException("Modbus RTU 请求 CRC 错误。", nameof(requestFrame));
 
-            const byte READ_COILS = 0x01;
-            const byte READ_INPUT_REGISTERS = 0x04;
             if (request[1] is >= READ_COILS and <= READ_INPUT_REGISTERS)
                 return ExecuteExclusiveAsync(
                     token => Task.Run(() => TransceiveRaw(request, token), token),
@@ -83,10 +81,11 @@ namespace InduLink.Protocols.Modbus
             EnsureConnected();
             cancellationToken.ThrowIfCancellationRequested();
             var stopwatch = Stopwatch.StartNew();
-            Logger.Info(string.Format(
-                "Modbus RTU RAW begin | Port={0} | Serial={1}-{2}-{3}-{4} | Timeout={5}ms | Slave={6} | Function=0x{7:X2} | Bytes={8}",
-                _options.PortName, _options.BaudRate, _options.DataBits, _options.Parity, _options.StopBits,
-                _options.ReadTimeout, request[0], request[1], request.Length));
+            var serial = $"{_options.BaudRate}-{_options.DataBits}-" +
+                $"{_options.Parity}-{_options.StopBits}";
+            Logger.Info($"Modbus RTU RAW begin | Port={_options.PortName} | Serial={serial} | " +
+                $"Timeout={_options.ReadTimeout}ms | Slave={request[0]} | " +
+                $"Function=0x{request[1]:X2} | Bytes={request.Length}");
             _serialPort.DiscardInBuffer();
             Logger.Trace("Modbus RTU RAW input buffer cleared.");
             cancellationToken.ThrowIfCancellationRequested();
@@ -97,60 +96,100 @@ namespace InduLink.Protocols.Modbus
             // 站号 0 是广播：从站按规范不返回响应。
             if (request[0] == 0)
             {
-                Logger.Info(string.Format("Modbus RTU RAW broadcast completed | Elapsed={0}ms | ResponseExpected=false", stopwatch.ElapsedMilliseconds));
-                return new byte[0];
+                Logger.Info("Modbus RTU RAW broadcast completed | " +
+                    $"Elapsed={stopwatch.ElapsedMilliseconds}ms | ResponseExpected=false");
+                return Array.Empty<byte>();
             }
 
+            var response = ReadRawResponse(request, stopwatch, cancellationToken);
+            ValidateRawResponse(response, stopwatch.ElapsedMilliseconds);
+            return response;
+        }
+
+        private const byte READ_COILS = 0x01;
+        private const byte READ_INPUT_REGISTERS = 0x04;
+        private const byte WRITE_COIL = 0x05;
+        private const byte WRITE_REGISTER = 0x06;
+        private const byte WRITE_COILS = 0x0F;
+        private const byte WRITE_REGISTERS = 0x10;
+        private const byte EXCEPTION_FLAG = 0x80;
+        private const int HEADER_BYTES = 2;
+        private const int CRC_BYTES = 2;
+        private const int WRITE_ECHO_BYTES = 4;
+
+        private byte[] ReadRawResponse(byte[] request, Stopwatch elapsed, CancellationToken token)
+        {
             var received = new List<byte>();
             try
             {
-                var header = ReadExact(2, cancellationToken, received);
+                var header = ReadExact(HEADER_BYTES, token, received);
                 if (Logger.IsTraceEnabled)
-                    Logger.Trace(string.Format("Modbus RTU RAW response header | Slave={0} | Function=0x{1:X2} | FirstBytesElapsed={2}ms", header[0], header[1], stopwatch.ElapsedMilliseconds));
-                if ((header[1] & 0x80) != 0)
-                    ReadExact(3, cancellationToken, received); // 异常码 + CRC
-                else if (header[1] >= 1 && header[1] <= 4)
-                {
-                    var byteCount = ReadExact(1, cancellationToken, received)[0];
-                    ReadExact(byteCount + 2, cancellationToken, received);
-                }
-                else if (header[1] == 5 || header[1] == 6 || header[1] == 15 || header[1] == 16)
-                    ReadExact(6, cancellationToken, received);
-                else
-                    throw new InvalidDataException("原始调试暂不支持响应功能码 0x" + header[1].ToString("X2") + "。");
+                    Logger.Trace($"Modbus RTU RAW response header | Slave={header[0]} | " +
+                        $"Function=0x{header[1]:X2} | " +
+                        $"FirstBytesElapsed={elapsed.ElapsedMilliseconds}ms");
+
+                int remaining = ReadResponseLength(header[1],
+                    () => ReadExact(1, token, received)[0]);
+                ReadExact(remaining, token, received);
+                return received.ToArray();
             }
-            catch (TimeoutException ex)
+            catch (TimeoutException error)
             {
                 RecordResponseTimeout();
                 if (received.Count > 0)
                 {
                     var partial = received.ToArray();
-                    OnFrameTraced(new ModbusRtuFrameEventArgs(ModbusRtuFrameDirection.Receive, partial, false));
-                    Logger.Warn("Modbus RTU RX (partial timeout) | " + BitConverter.ToString(partial).Replace('-', ' '));
+                    OnFrameTraced(new ModbusRtuFrameEventArgs(
+                        ModbusRtuFrameDirection.Receive, partial, false));
+                    Logger.Warn("Modbus RTU RX (partial timeout) | " +
+                        BitConverter.ToString(partial).Replace('-', ' '));
                 }
-                Logger.Warn(string.Format(
-                    "Modbus RTU RAW timeout | Port={0} | Slave={1} | Function=0x{2:X2} | Timeout={3}ms | ReceivedBytes={4} | Elapsed={5}ms",
-                    _options.PortName, request[0], request[1], _serialPort.ReadTimeout, received.Count, stopwatch.ElapsedMilliseconds));
-                throw new InduLinkTimeoutException(string.Format(
-                    "等待 Modbus RTU 响应超时（{0} ms，已接收 {1} 字节）。请检查从站地址、波特率、校验位、停止位、A/B 接线及 485 收发方向。",
-                    _serialPort.ReadTimeout,
-                    received.Count), ex);
-            }
 
-            var response = received.ToArray();
-            var crcValid = ModbusRtuFrameCodec.HasValidCrc(response);
-            OnFrameTraced(new ModbusRtuFrameEventArgs(ModbusRtuFrameDirection.Receive, response, crcValid));
+                var timeout = _options.ReadTimeout;
+                Logger.Warn($"Modbus RTU RAW timeout | Port={_options.PortName} | " +
+                    $"Slave={request[0]} | Function=0x{request[1]:X2} | Timeout={timeout}ms | " +
+                    $"ReceivedBytes={received.Count} | Elapsed={elapsed.ElapsedMilliseconds}ms");
+                throw new InduLinkTimeoutException(
+                    $"等待 Modbus RTU 响应超时（{timeout} ms，已接收 {received.Count} 字节）。" +
+                    "请检查从站地址、波特率、校验位、停止位、A/B 接线及 485 收发方向。", error);
+            }
+        }
+
+        internal static int ReadResponseLength(byte function, Func<byte> read_byte_count)
+        {
+            // 异常帧只有一字节异常码，不能按常规响应继续等数据。
+            if ((function & EXCEPTION_FLAG) != 0) return 1 + CRC_BYTES;
+
+            switch (function)
+            {
+                // 只有读响应在功能码后带字节数，提前读取会吞掉写响应的首字节。
+                case >= READ_COILS and <= READ_INPUT_REGISTERS:
+                    return read_byte_count() + CRC_BYTES;
+                case WRITE_COIL or WRITE_REGISTER or WRITE_COILS or WRITE_REGISTERS:
+                    return WRITE_ECHO_BYTES + CRC_BYTES;
+                default:
+                    throw new InvalidDataException($"原始调试暂不支持响应功能码 0x{function:X2}。");
+            }
+        }
+
+        private void ValidateRawResponse(byte[] response, long elapsed_ms)
+        {
+            bool is_valid = ModbusRtuFrameCodec.HasValidCrc(response);
+            OnFrameTraced(new ModbusRtuFrameEventArgs(
+                ModbusRtuFrameDirection.Receive, response, is_valid));
             Logger.Info("Modbus RTU RX (raw) | " + BitConverter.ToString(response).Replace('-', ' '));
-            if (!crcValid)
+            if (!is_valid)
             {
                 RecordFrameError();
-                Logger.Warn(string.Format("Modbus RTU RAW CRC failed | Bytes={0} | Elapsed={1}ms", response.Length, stopwatch.ElapsedMilliseconds));
+                Logger.Warn($"Modbus RTU RAW CRC failed | Bytes={response.Length} | " +
+                    $"Elapsed={elapsed_ms}ms");
                 throw new InvalidDataException("Modbus RTU 响应 CRC 校验失败。");
             }
-            if ((response[1] & 0x80) != 0)
-                Logger.Warn(string.Format("Modbus RTU RAW exception response | Function=0x{0:X2} | ExceptionCode=0x{1:X2}", response[1], response[2]));
-            Logger.Info(string.Format("Modbus RTU RAW completed | Bytes={0} | CRC=OK | Elapsed={1}ms", response.Length, stopwatch.ElapsedMilliseconds));
-            return response;
+            if ((response[1] & EXCEPTION_FLAG) != 0)
+                Logger.Warn($"Modbus RTU RAW exception response | Function=0x{response[1]:X2} | " +
+                    $"ExceptionCode=0x{response[2]:X2}");
+            Logger.Info($"Modbus RTU RAW completed | Bytes={response.Length} | " +
+                $"CRC=OK | Elapsed={elapsed_ms}ms");
         }
 
         private byte[] ReadExact(int count, CancellationToken cancellationToken, List<byte> received)
