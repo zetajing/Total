@@ -15,19 +15,20 @@ namespace InduLink.Protocols.S7
             options = options ?? BatchReadOptions.Default;
             capabilities = capabilities ?? Capabilities;
 
-            var planned = requests
-                .Select(request =>
-                {
-                    var address = _parser.ParseTyped(request.Address);
-                    return new PlannedS7Read(request, address, S7BatchValueDecoder.EstimateEndOffset(address, request));
-                })
-                .OrderBy(item => item.Address.Area)
-                .ThenBy(item => item.Address.DbNumber)
-                .ThenBy(item => item.Address.ByteOffset)
-                .ThenBy(item => item.Address.BitOffset)
-                .ToList();
+            var planned = new List<PlannedS7Read>(requests.Count);
+            foreach (var request in requests)
+            {
+                var address = _parser.ParseTyped(request.Address);
+                var end = S7BatchValueDecoder.EstimateEndOffset(address, request);
+                planned.Add(new PlannedS7Read(request, address, end));
+            }
 
-            var groups = BuildReadGroups(planned, options, capabilities);
+            // 同一区域按地址稳定排序，分组时首项就是起始字节。
+            var ordered = planned.OrderBy(item => (
+                item.Address.Area, item.Address.DbNumber,
+                item.Address.ByteOffset, item.Address.BitOffset));
+
+            var groups = BuildReadGroups(ordered, options, capabilities);
             return new BatchSplitPlan(ProtocolKind.SiemensS7, BatchOperationKind.Read, groups, requests.Count);
         }
 
@@ -104,64 +105,63 @@ namespace InduLink.Protocols.S7
         }
 
         private static IReadOnlyList<BatchRequestGroup> BuildReadGroups(
-            IReadOnlyList<PlannedS7Read> planned,
+            IEnumerable<PlannedS7Read> ordered,
             BatchReadOptions options,
             ProtocolCapabilities capabilities)
         {
             var groups = new List<BatchRequestGroup>();
-            if (planned.Count == 0) return groups;
-
-            var maxItems = options.MaxItemsPerBatch ?? capabilities.MaxReadItems;
-            var maxSpan = options.MaxAddressSpan ?? capabilities.MaxAddressSpan;
+            var max_items = options.MaxItemsPerBatch ?? capabilities.MaxReadItems;
+            var max_span = options.MaxAddressSpan ?? capabilities.MaxAddressSpan;
             var current = new List<PlannedS7Read>();
-            var sequence = 0;
+            var last_byte = -1;
 
-            foreach (var item in planned)
+            foreach (var item in ordered)
             {
                 if (current.Count == 0)
                 {
                     current.Add(item);
+                    last_byte = item.EndOffset;
                     continue;
                 }
 
-                if (!CanJoin(current, item, maxItems, maxSpan))
+                var first = current[0].Address;
+                bool is_same_area = first.Area == item.Address.Area &&
+                    first.DbNumber == item.Address.DbNumber;
+
+                // 内嵌短变量的结束地址可能更小，保留整组最远的字节。
+                var next_end = Math.Max(last_byte, item.EndOffset);
+                long span = (long)next_end - first.ByteOffset + 1;
+                if (!is_same_area || current.Count >= max_items || span > max_span)
                 {
-                    groups.Add(CreateReadGroup(sequence++, current));
-                    current = new List<PlannedS7Read>();
+                    groups.Add(CreateReadGroup(groups.Count, current, last_byte));
+                    current.Clear();
+                    next_end = item.EndOffset;
                 }
                 current.Add(item);
+                last_byte = next_end;
             }
 
             if (current.Count > 0)
-                groups.Add(CreateReadGroup(sequence, current));
+                groups.Add(CreateReadGroup(groups.Count, current, last_byte));
             return groups;
         }
 
-        private static bool CanJoin(IReadOnlyList<PlannedS7Read> current, PlannedS7Read next, int maxItems, int maxSpan)
+        private static BatchRequestGroup CreateReadGroup(
+            int sequence, IReadOnlyList<PlannedS7Read> current, int last_byte)
         {
-            if (current.Count >= maxItems) return false;
             var first = current[0];
-            if (first.Address.Area != next.Address.Area) return false;
-            if (first.Address.DbNumber != next.Address.DbNumber) return false;
-            var start = Math.Min(current.Min(item => item.Address.ByteOffset), next.Address.ByteOffset);
-            var end = Math.Max(current.Max(item => item.EndOffset), next.EndOffset);
-            return end - start + 1 <= maxSpan;
-        }
+            DataType? common_type = first.Request.DataType;
+            var requests = new List<ReadRequest>(current.Count);
+            foreach (var item in current)
+            {
+                if (item.Request.DataType != first.Request.DataType)
+                    common_type = null;
+                requests.Add(item.Request);
+            }
 
-        private static BatchRequestGroup CreateReadGroup(int sequence, IReadOnlyList<PlannedS7Read> current)
-        {
-            var start = current.Min(item => item.Address.ByteOffset);
-            var end = current.Max(item => item.EndOffset);
-            var dataType = current.All(item => item.Request.DataType == current[0].Request.DataType)
-                ? (InduLink.Abstractions.DataType?)current[0].Request.DataType
-                : null;
             return BatchRequestGroup.ForRead(
-                sequence,
-                BuildAreaKey(current[0].Address),
-                start,
-                end,
-                dataType,
-                current.Select(item => item.Request).ToList());
+                sequence, BuildAreaKey(first.Address), first.Address.ByteOffset,
+                last_byte, common_type, requests);
         }
 
         private static string BuildAreaKey(S7Address address)
@@ -174,7 +174,8 @@ namespace InduLink.Protocols.S7
         private static int EstimateEndOffset(S7Address address, WriteRequest request)
         {
             if (request.DataType == Abstractions.DataType.Bool) return address.ByteOffset;
-            return address.ByteOffset + Math.Max(1, EstimateByteLength(request.DataType, request.Length)) - 1;
+            var byte_count = EstimateByteLength(request.DataType, request.Length);
+            return S7BatchValueDecoder.GetLastByte(address, byte_count);
         }
 
         private static int EstimateByteLength(Abstractions.DataType dataType, ushort length)

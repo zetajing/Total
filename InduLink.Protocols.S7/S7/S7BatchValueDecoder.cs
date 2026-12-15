@@ -18,19 +18,26 @@ namespace InduLink.Protocols.S7
             if (request == null) throw new ArgumentNullException(nameof(request));
             ValidateAddress(request, address);
 
-            // DBX/MX/IX/QX addresses can also be used as byte-position inputs
-            // when the request explicitly supplies a non-Boolean value type
-            // (for example DB1.DBX8.0 + Float). Only Boolean requests are
-            // bit-width reads; every other type must reserve its full byte
-            // width so that the shared payload contains enough data to decode.
-            if (request.DataType == DataType.Bool)
-            {
-                var bitCount = Math.Max(1, (int)request.Length);
-                var bitOffset = Math.Max(0, address.BitOffset);
-                return address.ByteOffset + (bitOffset + bitCount - 1) / 8;
-            }
+            // DBX8.0 也可表示 REAL 的起始字节，只有 BOOL 按位计算跨度。
+            if (request.DataType != DataType.Bool)
+                return GetLastByte(address, GetByteLength(request));
 
-            return address.ByteOffset + Math.Max(1, GetByteLength(request)) - 1;
+            const int BITS_PER_BYTE = 8;
+            var bit_count = Math.Max(1, (int)request.Length);
+            var first_bit = Math.Max(0, address.BitOffset);
+            var byte_count = (first_bit + bit_count - 1) / BITS_PER_BYTE + 1;
+            return GetLastByte(address, byte_count);
+        }
+
+        internal static int GetLastByte(S7Address address, int byte_count)
+        {
+            // 先扩展到 long，避免错误地址回绕为负数后进入分组或驱动。
+            long last_byte = (long)address.ByteOffset + Math.Max(1, byte_count) - 1;
+            if (last_byte > int.MaxValue)
+                throw new InduLinkAddressParseException(
+                    "S7 address range exceeds the supported offset: " + address.Normalized);
+
+            return (int)last_byte;
         }
 
         public static DataValue Decode(ReadRequest request, S7Address address, byte[] payload, int batchStartOffset)
