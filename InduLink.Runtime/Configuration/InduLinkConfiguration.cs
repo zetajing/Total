@@ -53,6 +53,9 @@ namespace InduLink.Runtime.Configuration
                 {
                     if (device.Runtime.PollingIntervalMilliseconds <= 0) errors.Add(label + ".runtime.pollingIntervalMilliseconds 必须大于 0。");
                     if (device.Runtime.ReconnectDelayMilliseconds <= 0) errors.Add(label + ".runtime.reconnectDelayMilliseconds 必须大于 0。");
+                    var limit = device.Runtime.MaxReconnectDelayMilliseconds;
+                    if (limit != 0 && limit < device.Runtime.ReconnectDelayMilliseconds)
+                        errors.Add(label + ".runtime.maxReconnectDelayMilliseconds 不能小于重连周期。");
                     if (device.Runtime.OperationTimeoutMilliseconds <= 0) errors.Add(label + ".runtime.operationTimeoutMilliseconds 必须大于 0。");
                 }
 

@@ -7,6 +7,8 @@ namespace InduLink.Runtime.Configuration
     {
         public int PollingIntervalMilliseconds { get; set; } = 1000;
         public int ReconnectDelayMilliseconds { get; set; } = 3000;
+        /// <summary>0 保持固定重连周期。启用退避时，上限不能小于基础周期。</summary>
+        public int MaxReconnectDelayMilliseconds { get; set; }
         public int OperationTimeoutMilliseconds { get; set; } = 5000;
         public bool ReportOnChangeOnly { get; set; }
     }

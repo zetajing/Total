@@ -28,6 +28,7 @@ namespace InduLink.Runtime
         private readonly TimeSpan _shutdownTimeout;
         private volatile bool _is_reconnect_paused;
         private readonly SemaphoreSlim _reconnect_slots;
+        private readonly DeviceReconnectPolicy _reconnect_policy;
         private Task _stopTask;
         private Task _disposeTask;
 
@@ -47,6 +48,9 @@ namespace InduLink.Runtime
             _logger = logger ?? NullInduLinkLogger.Instance;
             _shutdownTimeout = shutdownTimeout;
             _reconnect_slots = reconnect_slots;
+            _reconnect_policy = new DeviceReconnectPolicy(
+                config.Runtime.ReconnectDelayMilliseconds,
+                config.Runtime.MaxReconnectDelayMilliseconds);
             if (device.Client is IHostedReconnectClient managed)
                 managed.UseHostReconnect();
         }
@@ -150,6 +154,7 @@ namespace InduLink.Runtime
                 return;
             }
 
+            _reconnect_policy.Reset();
             _is_reconnect_paused = false;
             var runCancellation = new CancellationTokenSource();
             _runCancellation = runCancellation;
@@ -306,11 +311,11 @@ namespace InduLink.Runtime
 
         private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
         {
-            var delay = TimeSpan.FromMilliseconds(_config.Runtime.ReconnectDelayMilliseconds);
             while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
+                    var delay = _reconnect_policy.GetDelayMilliseconds();
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                     if (!Device.Client.IsConnected ||
                         Health.Status == ConnectionStatus.Faulted ||
@@ -323,19 +328,21 @@ namespace InduLink.Runtime
                 {
                     break;
                 }
-                catch (OperationCanceledException ex)
+                catch (Exception error)
                 {
-                    _lastError = ex.Message;
-                    _logger.Error("Device reconnect operation was cancelled unexpectedly: " + Device.DeviceName, ex);
-                    RaiseStateChanged();
-                }
-                catch (Exception ex)
-                {
-                    _lastError = ex.Message;
-                    _logger.Error("Device reconnect loop failed: " + Device.DeviceName, ex);
-                    RaiseStateChanged();
+                    RecordConnectionFailure(error);
                 }
             }
+        }
+
+        private void RecordConnectionFailure(Exception error)
+        {
+            _lastError = error.Message;
+            if (_reconnect_policy.RecordFailureAndCheckLog(error, Environment.TickCount64))
+                _logger.Error("Device connect failed: " + Device.DeviceName, error);
+
+            // 限制的是重复日志，状态事件仍要通知上位机。
+            RaiseStateChanged();
         }
 
         private async Task ConnectAndSubscribeAsync(
@@ -345,6 +352,7 @@ namespace InduLink.Runtime
             try
             {
                 await RestoreDeviceAsync(reconnecting, cancellationToken).ConfigureAwait(false);
+                _reconnect_policy.Reset();
                 _lastError = null;
                 RaiseStateChanged();
             }
@@ -355,10 +363,8 @@ namespace InduLink.Runtime
             }
             catch (Exception error)
             {
-                _lastError = error.Message;
                 _samples = null;
-                _logger.Error("Device connect failed: " + Device.DeviceName, error);
-                RaiseStateChanged();
+                RecordConnectionFailure(error);
             }
             finally
             {

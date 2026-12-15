@@ -172,6 +172,10 @@ namespace InduLinkDemo.Views
                 device.Enabled = EnabledCheckBox.IsChecked != false;
                 device.Runtime = new InduLinkDeviceRuntimeOptions
                 {
+                    // 保留编辑器未提供输入框的运行参数。
+                    ReportOnChangeOnly = device.Runtime?.ReportOnChangeOnly ?? false,
+                    MaxReconnectDelayMilliseconds =
+                        device.Runtime?.MaxReconnectDelayMilliseconds ?? 0,
                     PollingIntervalMilliseconds = ParsePositiveInt(PollingIntervalTextBox.Text, "轮询周期"),
                     ReconnectDelayMilliseconds = ParsePositiveInt(ReconnectDelayTextBox.Text, "重连周期"),
                     OperationTimeoutMilliseconds = ParsePositiveInt(OperationTimeoutTextBox.Text, "操作超时"),

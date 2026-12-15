@@ -21,6 +21,32 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public void PreserveReconnectLimitAcrossJsonRoundTrip()
+        {
+            const int LIMIT_MS = 30000;
+            const string LEGACY = """
+                {
+                  "devices": [{
+                    "name": "plc", "protocol": "modbus-tcp", "pointsFile": "points.json",
+                    "runtime": { "reconnectDelayMilliseconds": 1000, "reportOnChangeOnly": true },
+                    "settings": { "host": "127.0.0.1" }
+                  }]
+                }
+                """;
+            var sdk = InduLinkSdk.CreateDefault();
+            var config = sdk.ParseConfiguration(LEGACY);
+            var options = config.Devices[0].Runtime;
+            Assert.That(options.MaxReconnectDelayMilliseconds, Is.Zero);
+
+            options.MaxReconnectDelayMilliseconds = LIMIT_MS;
+            var json = sdk.SerializeConfiguration(config);
+            var restored = sdk.ParseConfiguration(json);
+            var runtime = restored.Devices[0].Runtime;
+            Assert.That(runtime.MaxReconnectDelayMilliseconds, Is.EqualTo(LIMIT_MS));
+            Assert.That(runtime.ReportOnChangeOnly, Is.True);
+        }
+
+        [Test]
         public void ClientOptions_DefaultToFiveSecondsAndRejectInvalidValue()
         {
             Assert.AreEqual(5000, new ModbusTcpClientOptions().OperationTimeoutMilliseconds);
