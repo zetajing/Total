@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Exceptions;
@@ -11,35 +10,34 @@ namespace InduLink.Protocols.S7
     {
         protected override async Task ConnectCoreAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ClosePlc();
             var plc = new Plc(_options.CpuType, _options.Host, _options.Rack, _options.Slot);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_options.ConnectTimeoutMilliseconds);
             try
             {
-                using (var timeoutCts = new CancellationTokenSource(_options.ConnectTimeoutMilliseconds))
-                using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))
-                {
-                    try { await plc.OpenAsync(linkedCts.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                    { throw new InduLinkTimeoutException("Siemens S7 connect timeout."); }
-                }
+                await plc.OpenAsync(deadline.Token).ConfigureAwait(false);
                 if (!plc.IsConnected)
-                    throw new InduLinkConnectionException("S7.NetPlus completed OpenAsync but the PLC is not connected.");
+                    throw new InduLinkConnectionException(
+                        "S7.NetPlus completed OpenAsync but the PLC is not connected.");
                 _plc = plc;
             }
-            catch (InduLinkTimeoutException)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 SafeClose(plc);
-                throw;
+                throw new InduLinkTimeoutException("Siemens S7 connect timeout.");
             }
             catch (OperationCanceledException)
             {
                 SafeClose(plc);
                 throw;
             }
-            catch (Exception ex)
+            catch (Exception error)
             {
                 SafeClose(plc);
-                throw new InduLinkConnectionException("Failed to connect Siemens S7 device.", ex);
+                throw new InduLinkConnectionException(
+                    "Failed to connect Siemens S7 device.", error);
             }
         }
 
@@ -52,6 +50,9 @@ namespace InduLink.Protocols.S7
 
         protected override void OnOperationTimeout() { ClosePlc(); }
 
+        private const string WRITE_NOT_REPLAYED =
+            "S7 write outcome is unknown; the write was not replayed.";
+
         private async Task<T> ExecuteWithReconnectAsync<T>(
             Func<CancellationToken, Task<T>> operation,
             CancellationToken cancellationToken,
@@ -63,60 +64,58 @@ namespace InduLink.Protocols.S7
             {
                 return await operation(cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException ex)
+            catch (OperationCanceledException error) when (writeOperation)
             {
-                if (writeOperation)
-                {
-                    ClosePlc();
-                    throw new InduLinkWriteUncertainException(
-                        "S7 write outcome is unknown; the write was not replayed.", ex);
-                }
-                throw;
+                ClosePlc();
+                throw new InduLinkWriteUncertainException(WRITE_NOT_REPLAYED, error);
             }
+            catch (OperationCanceledException) { throw; }
             catch (InduLinkAddressParseException) { throw; }
             catch (InduLinkDataConversionException) { throw; }
             catch (PlcException ex) when (!writeOperation || IsExplicitPlcWriteRejection(ex))
             {
-                // S7.Net 0.20 wraps both explicit write response errors and IO
-                // failures in PlcException(ErrorCode.WriteData). Only a response
-                // that contains a documented PLC rejection is deterministic.
+                // 写入错误也可能来自网络中断，只有 PLC 明确拒绝才确定未执行。
                 throw new InduLinkProtocolException("S7 PLC rejected the request.", ex);
             }
-            catch (Exception ex) when (writeOperation && IsExplicitPlcWriteRejection(ex))
+            catch (Exception ex) when (writeOperation && HasExplicitPlcStatus(ex))
             {
-                // The typed WriteAsync API reports item-level PLC rejections as an
-                // AggregateException instead of wrapping them in PlcException.
+                // 类型化写入可能把 PLC 返回码包装在 AggregateException 中。
                 throw new InduLinkProtocolException("S7 PLC rejected the write.", ex);
             }
             catch (Exception first)
             {
                 ClosePlc();
-                if (!_options.AutoReconnect || !allowRetry)
-                {
-                    if (writeOperation)
-                    {
-                        throw new InduLinkWriteUncertainException(
-                            "S7 write outcome is unknown; the write was not replayed.", first);
-                    }
-                    throw new InduLinkConnectionException("S7 communication failed.", first);
-                }
+                if (_options.AutoReconnect && allowRetry)
+                    return await RetryOnceAsync(operation, cancellationToken, writeOperation)
+                        .ConfigureAwait(false);
 
-                try
-                {
-                    await ConnectCoreAsync(cancellationToken).ConfigureAwait(false);
-                    return await operation(cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception retry)
-                {
-                    ClosePlc();
-                    if (writeOperation)
-                    {
-                        throw new InduLinkWriteUncertainException(
-                            "S7 write outcome is unknown after reconnect; the write may have been applied and was not replayed again.", retry);
-                    }
-                    throw new InduLinkConnectionException("S7 communication failed after reconnect.", retry);
-                }
+                if (writeOperation)
+                    throw new InduLinkWriteUncertainException(WRITE_NOT_REPLAYED, first);
+
+                throw new InduLinkConnectionException("S7 communication failed.", first);
+            }
+        }
+
+        private async Task<T> RetryOnceAsync<T>(
+            Func<CancellationToken, Task<T>> operation, CancellationToken token, bool is_write)
+        {
+            // 不递归调用重连入口，避免持续故障时无限重试。
+            try
+            {
+                await ConnectCoreAsync(token).ConfigureAwait(false);
+                return await operation(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                ClosePlc();
+                if (is_write)
+                    throw new InduLinkWriteUncertainException(
+                        "S7 write outcome is unknown after reconnect; " +
+                        "the write may have been applied and was not replayed again.", error);
+
+                throw new InduLinkConnectionException(
+                    "S7 communication failed after reconnect.", error);
             }
         }
 
@@ -128,21 +127,20 @@ namespace InduLink.Protocols.S7
             return HasExplicitPlcStatus(exception.InnerException);
         }
 
-        private static bool IsExplicitPlcWriteRejection(Exception exception)
-        {
-            return HasExplicitPlcStatus(exception);
-        }
-
         private static bool HasExplicitPlcStatus(Exception exception)
         {
             if (exception is AggregateException aggregate)
-                return aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(HasExplicitPlcStatus);
+            {
+                // 混合异常中只要有一次网络失败，就不能断言所有写入都被拒绝。
+                if (aggregate.InnerExceptions.Count == 0) return false;
+                foreach (var error in aggregate.InnerExceptions)
+                {
+                    if (!HasExplicitPlcStatus(error)) return false;
+                }
+                return true;
+            }
 
-            // WriteBytesWithASingleRequestAsync wraps ValidateResponseCode failures
-            // in a generic Exception whose message identifies the PLC's status.
-            // In 0.20.0, scalar WriteAsync exposes the same ValidateResponseCode
-            // text inside an AggregateException. Socket/stream/framing failures
-            // have different types or messages and remain outcome-unknown.
+            // S7.Net 0.20 的 PLC 拒绝状态通过普通 Exception 的固定前缀返回。
             return exception != null && exception.GetType() == typeof(Exception) &&
                 exception.Message.StartsWith("Received error from PLC:", StringComparison.Ordinal);
         }

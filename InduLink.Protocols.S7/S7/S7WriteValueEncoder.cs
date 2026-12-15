@@ -6,6 +6,20 @@ namespace InduLink.Protocols.S7
 {
     internal static class S7WriteValueEncoder
     {
+        public static bool EncodeBoolean(object value)
+        {
+            // 本地格式错误发生在发送前，不能进入网络重连或写入重放流程。
+            try
+            {
+                return Convert.ToBoolean(value);
+            }
+            catch (Exception error) when (
+                error is FormatException or InvalidCastException or OverflowException)
+            {
+                throw new InduLinkDataConversionException("S7 BOOL value is invalid.", error);
+            }
+        }
+
         public static byte[] EncodeString(object value, ushort length)
         {
             var bytes = Encoding.ASCII.GetBytes((value ?? string.Empty).ToString());

@@ -73,10 +73,13 @@ dotnet run --project samples/S7QuickStart -- 1500 192.168.1.20 DB1.DBD8
 
 选择 S7-1200 或 S7-1500，填写 PLC 地址，核对 REAL 点位后点击“连接并采集”。
 示例使用 Rack 0、Slot 1，默认点位 DB1.DBD8 仅作示例。每次读取完成后等待一秒。
-停止、读取异常或关闭窗体时释放客户端。异常后需手动重新连接。
+默认遇到异常会释放客户端并停止。勾选“断线后自动重连”后，连接失败或超时时会清空读数，
+等待 5 秒再连接。地址或数据转换错误仍会停止，修正后手动开始。停止按钮可以取消重连等待。
+此选项只影响这个只读示例，不改变协议客户端的写入重试设置。
 
 调试时从 [MainForm.cs](samples/S7WinForms/MainForm.cs) 的 StartReading 开始，
-在 ReadUntilStoppedAsync 中查看连接和读取，在 RequestClose 中查看退出流程。
+在 ReadUntilStoppedAsync 中查看连接和重试，在 ReadConnectedAsync 中查看读数，
+在 RequestClose 中查看退出流程。
 
 ### 一台 Modbus TCP 设备
 

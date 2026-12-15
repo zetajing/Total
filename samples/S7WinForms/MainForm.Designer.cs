@@ -16,11 +16,19 @@ partial class MainForm
         stop_button = new Button();
         value_label = new Label();
         status_label = new Label();
+        retry_box = new CheckBox();
         SuspendLayout();
+
+        retry_box.AutoSize = true;
+        retry_box.Location = new Point(298, 25);
+        retry_box.Name = "retry_box";
+        retry_box.TabIndex = 11;
+        retry_box.Text = "断线后自动重连";
+
 
         title_label.Location = new Point(24, 16);
         title_label.Name = "title_label";
-        title_label.Size = new Size(450, 40);
+        title_label.Size = new Size(256, 40);
         title_label.TabIndex = 0;
         title_label.Text = "S7  单点采集";
         title_label.Font = new Font("Microsoft YaHei UI", 17F, FontStyle.Bold);
@@ -112,6 +120,7 @@ partial class MainForm
         StartPosition = FormStartPosition.CenterScreen;
         Text = "InduLink  ·  S7 只读示例";
         FormClosing += RequestClose;
+        Controls.Add(retry_box);
         Controls.Add(title_label);
         Controls.Add(cpu_label);
         Controls.Add(cpu_box);
@@ -127,6 +136,7 @@ partial class MainForm
         PerformLayout();
     }
 
+    private CheckBox retry_box;
     private Label title_label;
     private Label cpu_label;
     private ComboBox cpu_box;

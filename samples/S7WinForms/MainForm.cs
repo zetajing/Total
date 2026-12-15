@@ -1,3 +1,5 @@
+using InduLink.Diagnostics;
+using InduLink.Exceptions;
 using InduLink.Protocols.S7;
 using InduLink.Runtime;
 
@@ -66,8 +68,40 @@ public partial class MainForm : Form
             ? SiemensS7Client.Create1200(host)
             : SiemensS7Client.Create1500(host);
 
-        status_label.Text = "正在连接…";
-        await plc.ConnectAsync(token);
+        const int RETRY_SECONDS = 5;
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                status_label.Text = "正在连接…";
+                await plc.ConnectAsync(token);
+                await ReadConnectedAsync(plc, address, token);
+                return;
+            }
+            catch (InduLinkCommunicationException error)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!retry_box.Checked || !IsConnectionFailure(plc, error)) throw;
+
+                value_label.Text = NO_VALUE;
+                status_label.Text = $"通信中断，{RETRY_SECONDS} 秒后重连。{error.Message}";
+                await Task.Delay(TimeSpan.FromSeconds(RETRY_SECONDS), token);
+            }
+        }
+    }
+
+    private static bool IsConnectionFailure(SiemensS7Client plc, Exception error)
+    {
+        if (error is InduLinkConnectionException or InduLinkTimeoutException) return true;
+
+        // 快捷读取会把坏质量转成协议异常，使用本次操作分类区分断线和配置错误。
+        var category = plc.GetDiagnosticSnapshot().LastFailureCategory;
+        return category is InduLinkFailureCategory.Connection or InduLinkFailureCategory.Timeout;
+    }
+
+    private async Task ReadConnectedAsync(
+        SiemensS7Client plc, string address, CancellationToken token)
+    {
         status_label.Text = "已连接，等待读取…";
 
         // 前一次读取结束后再计时，避免慢设备积压请求。
@@ -83,6 +117,7 @@ public partial class MainForm : Form
 
     private void SetRunning(bool is_running)
     {
+        retry_box.Enabled = !is_running;
         cpu_box.Enabled = !is_running;
         host_box.Enabled = !is_running;
         address_box.Enabled = !is_running;

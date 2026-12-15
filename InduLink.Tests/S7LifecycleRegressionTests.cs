@@ -14,6 +14,20 @@ namespace InduLink.Tests
     public sealed class S7LifecycleRegressionTests
     {
         [Test]
+        public async Task RejectInvalidBooleanBeforeSendingOrReconnecting()
+        {
+            using var fixture = await ConnectedFixture.CreateAsync();
+            var request = new WriteRequest(
+                fixture.Client.DeviceId, "DB1.DBX0.0", DataType.Bool, "not-a-bool");
+
+            // 本地转换失败时，不能让上位机误判写入结果未知。
+            Assert.ThrowsAsync<InduLink.Exceptions.InduLinkDataConversionException>(() =>
+                fixture.Client.WriteAsync(request, CancellationToken.None));
+            Assert.That(fixture.Client.IsConnected, Is.True);
+            Assert.That(fixture.Peer.Available, Is.Zero);
+        }
+
+        [Test]
         public async Task NativeStringRead_UsesConfiguredOperationTimeout()
         {
             using var fixture = await ConnectedFixture.CreateAsync(100);

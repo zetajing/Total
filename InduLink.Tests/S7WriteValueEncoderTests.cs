@@ -8,6 +8,22 @@ namespace InduLink.Tests
     public sealed class S7WriteValueEncoderTests
     {
         [Test]
+        public void EncodeNativeStringOnlyAtByteBoundary()
+        {
+            const byte CAPACITY = 3;
+            const string ADDRESS = "DB1.DBX4.0";
+            var parser = new S7AddressParser();
+            var request = new InduLink.Abstractions.WriteRequest(
+                "plc", ADDRESS, InduLink.Abstractions.DataType.S7String, "A", CAPACITY);
+            var bytes = SiemensS7Client.EncodeWriteBytes(parser.ParseTyped(ADDRESS), request);
+            Assert.That(bytes, Is.EqualTo(new byte[] { CAPACITY, 1, (byte)'A', 0, 0 }));
+
+            var misaligned = parser.ParseTyped("DB1.DBX4.1");
+            Assert.Throws<InduLinkAddressParseException>(() =>
+                SiemensS7Client.EncodeWriteBytes(misaligned, request));
+        }
+
+        [Test]
         public void Options_DefaultToNoAutomaticWriteReplay()
         {
             Assert.IsFalse(new SiemensS7ClientOptions().AutoReconnectWrites);

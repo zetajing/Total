@@ -11,29 +11,26 @@ namespace InduLink.Protocols.S7
 {
     public sealed partial class SiemensS7Client
     {
-        protected override Task<DataValue> ReadCoreAsync(ReadRequest request, CancellationToken cancellationToken)
+        protected override async Task<DataValue> ReadCoreAsync(
+            ReadRequest request, CancellationToken cancellationToken)
         {
             var address = _parser.ParseTyped(request.Address);
             S7BatchValueDecoder.ValidateAddress(request, address);
-            return ExecuteWithReconnectAsync(async token =>
-            {
-                var value = await ReadValueAsync(address, request, token).ConfigureAwait(false);
-                if (value == null)
-                {
-                    throw new InduLinkDataConversionException(
-                        string.Format(
-                            "S7 read returned no decoded value. Address={0}, DataType={1}, Length={2}.",
-                            address.Normalized,
-                            request.DataType,
-                            request.Length));
-                }
+            var value = await ExecuteWithReconnectAsync(
+                token => ReadValueAsync(address, request, token), cancellationToken)
+                .ConfigureAwait(false);
 
-                return new DataValue(request.Address, request.DataType, value, null,
-                    QualityStatus.Good, DateTimeOffset.UtcNow, null);
-            }, cancellationToken);
+            if (value == null)
+                throw new InduLinkDataConversionException(
+                    $"S7 read returned no decoded value. Address={address.Normalized}, " +
+                    $"DataType={request.DataType}, Length={request.Length}.");
+
+            return new DataValue(request.Address, request.DataType, value, null,
+                QualityStatus.Good, DateTimeOffset.UtcNow, null);
         }
 
-        protected override Task WriteCoreAsync(WriteRequest request, CancellationToken cancellationToken)
+        protected override Task WriteCoreAsync(
+            WriteRequest request, CancellationToken cancellationToken)
         {
             var address = _parser.ParseTyped(request.Address);
             return ExecuteWithReconnectAsync(async token =>
@@ -43,78 +40,90 @@ namespace InduLink.Protocols.S7
             }, cancellationToken, _options.AutoReconnectWrites, true);
         }
 
-        private async Task<object> ReadValueAsync(S7Address address, ReadRequest request, CancellationToken token)
+        private async Task<object> ReadValueAsync(
+            S7Address address, ReadRequest request, CancellationToken token)
         {
-            var count = Math.Max(1, (int)request.Length);
-
-            switch (request.DataType)
+            var type = request.DataType;
+            if (type is DataType.String or DataType.S7String or DataType.ByteArray)
             {
-                case Abstractions.DataType.S7String:
-                    S7StringCodec.ValidateReservedLength(request.Length);
-                    var nativeStringBytes = await _plc.ReadBytesAsync(
-                        ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
-                        S7StringCodec.GetByteLength(request.Length), token).ConfigureAwait(false);
-                    return S7StringCodec.Decode(nativeStringBytes, request.Length);
-                case Abstractions.DataType.String:
-                    if (request.Length == 0)
-                        throw new InduLinkDataConversionException("S7 string read length must be greater than zero.");
+                // 原生 STRING 的容量不含两个头字节，普通 ASCII 串直接按长度读取。
+                var length = type == DataType.S7String
+                    ? S7StringCodec.GetByteLength(request.Length)
+                    : request.Length;
+                if (length == 0)
+                    throw new InduLinkDataConversionException(
+                        "S7 string or byte-array read length must be greater than zero.");
 
-                    var stringBytes = await _plc.ReadBytesAsync(ToPlcArea(address.Area), address.DbNumber,
-                        address.ByteOffset, request.Length, token).ConfigureAwait(false);
-                    return Encoding.ASCII.GetString(stringBytes).TrimEnd('\0');
-                case Abstractions.DataType.ByteArray:
-                    if (request.Length == 0)
-                        throw new InduLinkDataConversionException("S7 byte-array read length must be greater than zero.");
-
-                    return await _plc.ReadBytesAsync(ToPlcArea(address.Area), address.DbNumber,
-                        address.ByteOffset, request.Length, token).ConfigureAwait(false);
-                case Abstractions.DataType.Char:
-                    return Convert.ToChar(Convert.ToByte(await ReadTypedValueAsync(address, PlcVarType.Byte, 1, token).ConfigureAwait(false)));
-                case Abstractions.DataType.Byte:
-                    return await ReadTypedValueAsync(address, PlcVarType.Byte, count, token).ConfigureAwait(false);
-                default:
-                    return await ReadTypedValueAsync(address, ToVarType(request.DataType), count, token).ConfigureAwait(false);
+                var bytes = await _plc.ReadBytesAsync(ToPlcArea(address.Area),
+                    address.DbNumber, address.ByteOffset, length, token).ConfigureAwait(false);
+                if (type == DataType.S7String) return S7StringCodec.Decode(bytes, request.Length);
+                if (type == DataType.String) return Encoding.ASCII.GetString(bytes).TrimEnd('\0');
+                return bytes;
             }
+
+            var count = type == DataType.Char ? 1 : Math.Max(1, (int)request.Length);
+            var raw = await ReadTypedValueAsync(address, ToVarType(type), count, token)
+                .ConfigureAwait(false);
+            if (type == DataType.Char) return (char)Convert.ToByte(raw);
+            return raw;
         }
 
-        private Task<object> ReadTypedValueAsync(S7Address address, PlcVarType varType, int count, CancellationToken token)
+        private Task<object> ReadTypedValueAsync(
+            S7Address address, PlcVarType varType, int count, CancellationToken token)
         {
             return _plc.ReadAsync(ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
                 varType, count, address.BitOffset >= 0 ? (byte)address.BitOffset : (byte)0, token);
         }
 
-        private async Task WriteValueAsync(S7Address address, WriteRequest request, CancellationToken token)
+        private async Task WriteValueAsync(
+            S7Address address, WriteRequest request, CancellationToken token)
+        {
+            if (request.DataType == DataType.Bool)
+            {
+                if (address.BitOffset < 0)
+                    throw new InduLinkAddressParseException(
+                        "S7 bool write requires a bit address: " + address.Normalized);
+
+                var bit = S7WriteValueEncoder.EncodeBoolean(request.Value);
+                await _plc.WriteBitAsync(ToPlcArea(address.Area), address.DbNumber,
+                    address.ByteOffset, address.BitOffset, bit, token).ConfigureAwait(false);
+                return;
+            }
+
+            // 字符串和字节数组按字节偏移写入，不能交给驱动按普通数值推断。
+            if (request.DataType is DataType.String or DataType.S7String or DataType.ByteArray)
+            {
+                var bytes = EncodeWriteBytes(address, request);
+                await _plc.WriteBytesAsync(ToPlcArea(address.Area), address.DbNumber,
+                    address.ByteOffset, bytes, token).ConfigureAwait(false);
+                return;
+            }
+
+            object value = request.Value;
+            if (request.DataType == DataType.Char)
+            {
+                var text = Convert.ToString(value);
+                value = text.Length == 0 ? (byte)0 : (byte)text[0];
+            }
+            await _plc.WriteAsync(address.Normalized, value, token).ConfigureAwait(false);
+        }
+
+        internal static byte[] EncodeWriteBytes(S7Address address, WriteRequest request)
         {
             switch (request.DataType)
             {
-                case Abstractions.DataType.Bool:
-                    if (address.BitOffset < 0)
-                        throw new InduLinkAddressParseException("S7 bool write requires a bit address: " + address.Normalized);
-                    await _plc.WriteBitAsync(ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
-                        address.BitOffset, Convert.ToBoolean(request.Value), token).ConfigureAwait(false);
-                    return;
-                case Abstractions.DataType.String:
-                    await _plc.WriteBytesAsync(ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
-                        S7WriteValueEncoder.EncodeString(request.Value, request.Length), token).ConfigureAwait(false);
-                    return;
-                case Abstractions.DataType.S7String:
-                    if (address.Area != S7Area.Db || (address.IsBitAddress && address.BitOffset != 0))
+                case DataType.String:
+                    return S7WriteValueEncoder.EncodeString(request.Value, request.Length);
+                case DataType.ByteArray:
+                    return S7WriteValueEncoder.EncodeByteArray(request.Value, request.Length);
+                case DataType.S7String:
+                    if (address.Area != S7Area.Db || address.BitOffset > 0)
                         throw new InduLinkAddressParseException(
-                            "S7 STRING[n] writes must start at a byte-aligned DB address: " + address.Normalized);
-                    await _plc.WriteBytesAsync(ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
-                        S7WriteValueEncoder.EncodeS7String(request.Value, request.Length), token).ConfigureAwait(false);
-                    return;
-                case Abstractions.DataType.ByteArray:
-                    await _plc.WriteBytesAsync(ToPlcArea(address.Area), address.DbNumber, address.ByteOffset,
-                        S7WriteValueEncoder.EncodeByteArray(request.Value, request.Length), token).ConfigureAwait(false);
-                    return;
-                case Abstractions.DataType.Char:
-                    var text = (request.Value ?? string.Empty).ToString();
-                    await _plc.WriteAsync(address.Normalized, (byte)(text.Length == 0 ? '\0' : text[0]), token).ConfigureAwait(false);
-                    return;
+                            "S7 STRING[n] writes must start at a byte-aligned DB address: " +
+                            address.Normalized);
+                    return S7WriteValueEncoder.EncodeS7String(request.Value, request.Length);
                 default:
-                    await _plc.WriteAsync(address.Normalized, request.Value, token).ConfigureAwait(false);
-                    return;
+                    throw new InduLinkDataConversionException("Expected S7 string or byte array.");
             }
         }
 
