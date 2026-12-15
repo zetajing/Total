@@ -98,6 +98,39 @@ public sealed class ProductionOutboxTests
         Assert.That(File.Exists(path), Is.True);
     }
 
+    [Test]
+    public void RejectChangedValueEvenWhenJsonIsValid()
+    {
+        var queue = new ProductionOutbox(_directory);
+        queue.Enqueue(EVENT_ID, new InduLinkDataRecord { ValueText = VALUE });
+        var path = Directory.GetFiles(_directory)[0];
+        // 等长替换仍是合法 JSON，单靠反序列化发现不了结果变化。
+        var original = File.ReadAllText(path);
+        File.WriteAllText(path, original.Replace(VALUE, "NG"));
+        var sink = new TestSink();
+        Assert.ThrowsAsync<InvalidDataException>(() => queue.DeliverPendingAsync(sink));
+        Assert.That(sink.Committed, Is.Empty);
+        Assert.That(File.Exists(path), Is.True);
+    }
+
+    [Test]
+    public async Task DeliverLegacyBatchAfterUpgrade()
+    {
+        var queue = new ProductionOutbox(_directory);
+        var records = new[] { new InduLinkDataRecord { ValueText = VALUE } };
+        queue.Enqueue(EVENT_ID, records);
+        var path = Directory.GetFiles(_directory)[0];
+        var legacy = new { EventId = EVENT_ID, Records = records };
+        File.WriteAllBytes(path, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(legacy));
+
+        var recovered = new ProductionOutbox(_directory);
+        recovered.Enqueue(EVENT_ID, records);
+        var sink = new TestSink();
+        Assert.ThrowsAsync<IOException>(() => recovered.DeliverPendingAsync(sink));
+        Assert.That(await recovered.DeliverPendingAsync(sink), Is.EqualTo(1));
+        Assert.That(sink.Committed[EVENT_ID], Is.EqualTo(VALUE));
+    }
+
     private sealed class TestSink : IProductionSink
     {
         public Action OnDuplicate { get; init; }

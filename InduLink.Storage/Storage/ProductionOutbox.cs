@@ -40,6 +40,11 @@ public sealed class ProductionOutbox
 
         var path = GetPath(event_id);
         var payload = JsonSerializer.SerializeToUtf8Bytes(new Batch(event_id, records));
+        PublishBatch(path, payload);
+    }
+
+    private void PublishBatch(string path, byte[] payload)
+    {
         var temporary = Path.Combine(_directory, Path.GetRandomFileName());
         var has_created = false;
         try
@@ -48,7 +53,7 @@ public sealed class ProductionOutbox
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
             {
                 has_created = true;
-                stream.Write(payload);
+                WriteCheckedBatch(stream, payload);
                 stream.Flush(flushToDisk: true);
             }
             File.Move(temporary, path);
@@ -56,7 +61,7 @@ public sealed class ProductionOutbox
         catch (IOException) when (File.Exists(path))
         {
             // 同一编号不能覆盖另一份生产结果。
-            var existing = File.ReadAllBytes(path);
+            var existing = ReadCheckedPayload(File.ReadAllBytes(path), path);
             if (!payload.AsSpan().SequenceEqual(existing))
                 throw new InvalidOperationException("同一业务编号已存在不同的待提交数据。");
         }
@@ -64,6 +69,43 @@ public sealed class ProductionOutbox
         {
             if (has_created) File.Delete(temporary);
         }
+    }
+
+    private const string BATCH_KEY = "Batch";
+    private const string HASH_KEY = "Sha256";
+
+    private static void WriteCheckedBatch(Stream stream, byte[] payload)
+    {
+        // 校验原始字节，避免升级后字段顺序或默认值变化导致误报。
+        using var writer = new Utf8JsonWriter(stream);
+        writer.WriteStartObject();
+        writer.WritePropertyName(BATCH_KEY);
+        writer.WriteRawValue(payload, skipInputValidation: true);
+        writer.WriteString(HASH_KEY, Convert.ToHexString(SHA256.HashData(payload)));
+        writer.WriteEndObject();
+        writer.Flush();
+    }
+
+    private static byte[] ReadCheckedPayload(byte[] file, string path)
+    {
+        var root = JsonSerializer.Deserialize<JsonElement>(file);
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("生产记录格式错误，已保留原文件。");
+
+        // 旧版直接写入批次，升级后仍需处理尚未确认的记录。
+        if (!root.TryGetProperty(BATCH_KEY, out var batch) &&
+            !root.TryGetProperty(HASH_KEY, out _))
+            return file;
+
+        if (batch.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty(HASH_KEY, out var hash) || hash.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("生产记录缺少批次或校验值，已保留原文件。");
+
+        var payload = Encoding.UTF8.GetBytes(batch.GetRawText());
+        var actual = Convert.ToHexString(SHA256.HashData(payload));
+        if (actual != hash.GetString())
+            throw new InvalidDataException($"生产记录校验失败，已保留文件 {Path.GetFileName(path)}。");
+        return payload;
     }
 
     public async Task<int> DeliverPendingAsync(
@@ -79,7 +121,7 @@ public sealed class ProductionOutbox
         {
             token.ThrowIfCancellationRequested();
             var payload = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
-            var batch = JsonSerializer.Deserialize<Batch>(payload);
+            var batch = JsonSerializer.Deserialize<Batch>(ReadCheckedPayload(payload, path));
             if (batch == null || string.IsNullOrWhiteSpace(batch.EventId) ||
                 batch.Records is not { Length: > 0 } || GetPath(batch.EventId) != path ||
                 Array.Exists(batch.Records, record => record == null))
