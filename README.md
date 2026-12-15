@@ -2,6 +2,24 @@
 
 面向工业现场的 .NET 8 通信 SDK，统一封装 PLC、工业协议、MES、网络服务和历史存储。SDK 将公共契约、运行时、传输、协议、存储拆成独立程序集；应用可以只引用需要的模块，也可以引用 `InduLink` 聚合入口。
 
+## 获取分类 DLL 和 WinForms 示例
+
+打开 [13 个 WinForms 示例](samples/InduLink.Samples.sln)，按[接入说明](samples/README.md)选择启动项目。
+只需 DLL 时，按 [DLL 导入说明](tools/DLL-README.md) 引用对应目录的 InduLink.props。
+
+在 Windows x64、PowerShell 7 和 .NET SDK 环境中，从仓库根目录执行以下命令。
+每次使用新目录，防止混入旧 DLL。第二步会生成 DLL.zip、WinForms.zip 和 packages 下的独立示例包。
+
+```powershell
+$release = "artifacts/InduLink-$(Get-Date -Format yyyyMMdd-HHmmss)"
+./tools/Publish-Modules.ps1 -OutputDirectory $release
+./tools/Publish-WinForms.ps1 -OutputDirectory $release
+./tools/Test-Release.ps1 -OutputDirectory $release
+```
+
+第三步校验 SHA-256，解压所有示例、重新编译并检查 SQL Server 本机依赖。
+发布输出仅保存在本地 artifacts 目录，源码仓库不提交生成的二进制文件。
+
 ## 能做什么
 
 | 能力 | 程序集 |
