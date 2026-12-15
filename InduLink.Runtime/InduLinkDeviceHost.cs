@@ -16,6 +16,9 @@ namespace InduLink.Runtime
         /// <summary>同一宿主同时恢复连接和订阅的设备上限，避免网络恢复时集中请求。</summary>
         public int MaxConcurrentReconnects { get; set; } = DEFAULT_RECONNECT_LIMIT;
 
+        /// <summary>连续重连失败时等待间隔的最大倍数。默认 1 保持原有固定周期。</summary>
+        public int MaxReconnectDelayMultiplier { get; set; } = 1;
+
         /// <summary>一次主机停止或释放调用的总等待预算；未退出任务继续受跟踪。</summary>
         public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(10);
     }
@@ -48,6 +51,9 @@ namespace InduLink.Runtime
 
             _logger = logger ?? NullInduLinkLogger.Instance;
             options ??= new InduLinkDeviceHostOptions();
+            var max_multiplier = options.MaxReconnectDelayMultiplier;
+            if (max_multiplier < 1)
+                throw new ArgumentOutOfRangeException(nameof(options.MaxReconnectDelayMultiplier));
             var limit = options.MaxConcurrentReconnects;
             if (limit <= 0)
                 throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentReconnects));
@@ -101,7 +107,8 @@ namespace InduLink.Runtime
                             RaiseValuesReceived,
                             _logger,
                             _shutdownTimeout,
-                            _reconnect_slots);
+                            _reconnect_slots,
+                            max_multiplier);
                         _devices.Add(deviceConfig.Name, hostedDevice);
                         configuredClient = null;
                     }

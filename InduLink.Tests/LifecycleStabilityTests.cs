@@ -522,6 +522,56 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public void BoundReconnectDelayAndResetAfterRecovery()
+        {
+            const int BASE_MS = 100;
+            const int CAP = 3;
+            const int DOUBLE_MS = 200;
+            const int LIMIT_MS = BASE_MS * CAP;
+            var options = new InduLinkDeviceHostOptions();
+            var default_limit = options.MaxReconnectDelayMultiplier;
+            Assert.That(InduLinkHostedDevice.CalculateReconnectDelay(
+                BASE_MS, BASE_MS, default_limit, false), Is.EqualTo(BASE_MS));
+            var delay_ms = InduLinkHostedDevice.CalculateReconnectDelay(
+                BASE_MS, BASE_MS, CAP, false);
+            Assert.That(delay_ms, Is.EqualTo(DOUBLE_MS));
+            delay_ms = InduLinkHostedDevice.CalculateReconnectDelay(BASE_MS, delay_ms, CAP, false);
+            Assert.That(delay_ms, Is.EqualTo(LIMIT_MS));
+            Assert.That(InduLinkHostedDevice.CalculateReconnectDelay(
+                BASE_MS, delay_ms, CAP, true), Is.EqualTo(BASE_MS));
+            Assert.That(InduLinkHostedDevice.CalculateReconnectDelay(
+                int.MaxValue, int.MaxValue, CAP, false), Is.EqualTo(int.MaxValue));
+        }
+
+        [Test]
+        public async Task DelayNextAttemptAfterFailedReconnect()
+        {
+            const string DEVICE = "retry";
+            const int CAP = 4;
+            const double MIN_INTERVALS = 1.5;
+            var directory = CreatePointDirectory();
+            try
+            {
+                var client = new LifecycleClient(DEVICE);
+                var config = Config(Device(DEVICE));
+                var options = new InduLinkDeviceHostOptions { MaxReconnectDelayMultiplier = CAP };
+                await using var host = new InduLinkDeviceHost(
+                    config, directory, _ => client, options: options);
+                await host.StartAsync();
+                client.FailNextConnection = true;
+                await client.DisconnectAsync(CancellationToken.None);
+                var elapsed = await client.RetryDelay.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                // 给系统定时器留余量，仍要能区分固定周期和首次翻倍。
+                var interval = config.Devices[0].Runtime.ReconnectDelayMilliseconds;
+                Assert.That(elapsed.TotalMilliseconds, Is.GreaterThan(interval * MIN_INTERVALS));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
         public async Task LimitReconnectsAndCancelWaitingDevicesOnStop()
         {
             const string FIRST = "first";
@@ -751,6 +801,10 @@ namespace InduLink.Tests
             private int _blocked_calls;
             public int BlockedCalls => Volatile.Read(ref _blocked_calls);
             public bool BlockConnect { get; set; }
+            public bool FailNextConnection { get; set; }
+            private readonly System.Diagnostics.Stopwatch _retry_timer = new();
+            public TaskCompletionSource<TimeSpan> RetryDelay { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
             public bool Disposed { get; private set; }
             public int UnsubscribeFailuresRemaining { get; set; }
             public int UnsubscribeCalls { get; private set; }
@@ -760,6 +814,13 @@ namespace InduLink.Tests
             public async Task ConnectAsync(CancellationToken cancellationToken)
             {
                 ConnectEntered.TrySetResult(true);
+                if (FailNextConnection)
+                {
+                    FailNextConnection = false;
+                    _retry_timer.Restart();
+                    throw new IOException("Simulated reconnect failure.");
+                }
+                if (_retry_timer.IsRunning) RetryDelay.TrySetResult(_retry_timer.Elapsed);
                 if (BlockConnect)
                 {
                     Interlocked.Increment(ref _blocked_calls);

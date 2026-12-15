@@ -28,6 +28,7 @@ namespace InduLink.Runtime
         private readonly TimeSpan _shutdownTimeout;
         private volatile bool _is_reconnect_paused;
         private readonly SemaphoreSlim _reconnect_slots;
+        private readonly int _max_reconnect_multiplier;
         private Task _stopTask;
         private Task _disposeTask;
 
@@ -38,7 +39,8 @@ namespace InduLink.Runtime
             Action<InduLinkDeviceValuesEventArgs> valuesReceived,
             IInduLinkLogger logger,
             TimeSpan shutdownTimeout,
-            SemaphoreSlim reconnect_slots)
+            SemaphoreSlim reconnect_slots,
+            int max_multiplier)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             Device = device ?? throw new ArgumentNullException(nameof(device));
@@ -47,6 +49,7 @@ namespace InduLink.Runtime
             _logger = logger ?? NullInduLinkLogger.Instance;
             _shutdownTimeout = shutdownTimeout;
             _reconnect_slots = reconnect_slots;
+            _max_reconnect_multiplier = max_multiplier;
             if (device.Client is IHostedReconnectClient managed)
                 managed.UseHostReconnect();
         }
@@ -287,16 +290,16 @@ namespace InduLink.Runtime
             _is_reconnect_paused = true;
         }
 
-        private async Task ReconnectAsync(CancellationToken token)
+        private async Task<bool> ReconnectAsync(CancellationToken token)
         {
             // 等待名额时不持有设备生命周期锁，停止宿主可以直接取消排队。
             await _reconnect_slots.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (_is_reconnect_paused) return;
+                if (_is_reconnect_paused) return false;
                 Interlocked.Increment(ref _reconnect_attempts);
-                await ConnectAndSubscribeAsync(true, token).ConfigureAwait(false);
+                return await ConnectAndSubscribeAsync(true, token).ConfigureAwait(false);
             }
             finally
             {
@@ -306,18 +309,21 @@ namespace InduLink.Runtime
 
         private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
         {
-            var delay = TimeSpan.FromMilliseconds(_config.Runtime.ReconnectDelayMilliseconds);
+            var interval_ms = _config.Runtime.ReconnectDelayMilliseconds;
+            var delay_ms = interval_ms;
             while (!cancellationToken.IsCancellationRequested)
             {
+                var is_healthy = false;
                 try
                 {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(delay_ms, cancellationToken).ConfigureAwait(false);
                     if (!Device.Client.IsConnected ||
                         Health.Status == ConnectionStatus.Faulted ||
                         string.IsNullOrWhiteSpace(_subscriptionId))
                     {
-                        await ReconnectAsync(cancellationToken).ConfigureAwait(false);
+                        is_healthy = await ReconnectAsync(cancellationToken).ConfigureAwait(false);
                     }
+                    else is_healthy = true;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -335,10 +341,23 @@ namespace InduLink.Runtime
                     _logger.Error("Device reconnect loop failed: " + Device.DeviceName, ex);
                     RaiseStateChanged();
                 }
+                delay_ms = CalculateReconnectDelay(
+                    interval_ms, delay_ms, _max_reconnect_multiplier, is_healthy);
             }
         }
 
-        private async Task ConnectAndSubscribeAsync(
+        internal static int CalculateReconnectDelay(
+            int interval_ms, int previous_ms, int max_multiplier, bool is_healthy)
+        {
+            if (is_healthy) return interval_ms;
+
+            // 用长整型计算上限，避免配置较大时溢出成负数或无限等待。
+            const long BACKOFF_FACTOR = 2;
+            var limit_ms = Math.Min(int.MaxValue, (long)interval_ms * max_multiplier);
+            return (int)Math.Min(limit_ms, previous_ms * BACKOFF_FACTOR);
+        }
+
+        private async Task<bool> ConnectAndSubscribeAsync(
             bool reconnecting, CancellationToken cancellationToken)
         {
             await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -347,6 +366,7 @@ namespace InduLink.Runtime
                 await RestoreDeviceAsync(reconnecting, cancellationToken).ConfigureAwait(false);
                 _lastError = null;
                 RaiseStateChanged();
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -359,6 +379,7 @@ namespace InduLink.Runtime
                 _samples = null;
                 _logger.Error("Device connect failed: " + Device.DeviceName, error);
                 RaiseStateChanged();
+                return false;
             }
             finally
             {
