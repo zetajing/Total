@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,16 +59,6 @@ internal sealed class OperationExecutor
         {
             _gate.Release();
         }
-    }
-
-    public static TimeSpan GetBatchTimeout(IEnumerable<TimeSpan?> timeouts, TimeSpan fallback)
-    {
-        var budget = fallback;
-        foreach (var timeout in timeouts)
-        {
-            if (timeout > budget) budget = timeout.Value;
-        }
-        return budget;
     }
 
     public async ValueTask<TimeSpan> AcquireAsync(

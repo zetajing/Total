@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
@@ -22,9 +21,9 @@ namespace InduLink.Runtime
             ArgumentNullException.ThrowIfNull(request);
             ValidateDeviceId(request.DeviceId);
             var budget = request.Timeout ?? _defaultOperationTimeout;
-            return await ExecuteReadAsync<ReadRequest, DataValue>(
-                request, budget, "read", cancellationToken,
-                ReadCoreAsync, RecordReadResult, BadValue).ConfigureAwait(false);
+            return await ExecuteReadAsync(
+                token => ReadCoreAsync(request, token), budget, "read", cancellationToken,
+                RecordReadResult, message => BadValue(request, message)).ConfigureAwait(false);
         }
 
         public async Task<BatchReadResult> ReadManyAsync(
@@ -32,56 +31,69 @@ namespace InduLink.Runtime
         {
             ArgumentNullException.ThrowIfNull(requests);
             if (requests.Count == 0) return new BatchReadResult(Array.Empty<DataValue>());
-            ValidateRequests(requests.Select(item => item.DeviceId));
-            var budget = OperationExecutor.GetBatchTimeout(
-                requests.Select(item => item.Timeout), _defaultOperationTimeout);
-            return await ExecuteReadAsync<IReadOnlyCollection<ReadRequest>, BatchReadResult>(
-                requests, budget, "batch read", cancellationToken,
-                ReadManyCoreAsync, RecordBatchResult, CreateBadBatch).ConfigureAwait(false);
+            // 一次遍历完成设备校验和预算计算，整批共享最长超时。
+            var budget = _defaultOperationTimeout;
+            foreach (var request in requests)
+            {
+                ValidateDeviceId(request.DeviceId);
+                if (request.Timeout > budget) budget = request.Timeout.Value;
+            }
+
+            return await ExecuteReadAsync(
+                token => ReadManyCoreAsync(requests, token), budget, "batch read",
+                cancellationToken,
+                RecordBatchResult, message => CreateBadBatch(requests, message))
+                .ConfigureAwait(false);
         }
 
-        private async Task<TResult> ExecuteReadAsync<TRequest, TResult>(
-            TRequest request, TimeSpan budget, string name, CancellationToken token,
-            Func<TRequest, CancellationToken, Task<TResult>> read,
-            Action<TResult, long> record, Func<TRequest, string, TResult> bad,
-            bool has_external_buffer = false)
+        // has_external_buffer 表示驱动直接写入调用方对象，必须等驱动退出才能交还对象。
+        private async Task<TResult> ExecuteReadAsync<TResult>(
+            Func<CancellationToken, Task<TResult>> read, TimeSpan budget, string name,
+            CancellationToken token, Action<TResult, long> record = null,
+            Func<string, TResult> bad = null, bool has_external_buffer = false)
         {
             var elapsed = Stopwatch.StartNew();
             var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
             if (timeout == TimeSpan.Zero)
-                return bad == null ? throw new InduLinkQueueTimeoutException(QUEUE_TIMEOUT)
-                    : bad(request, QUEUE_TIMEOUT);
+                return ReturnBadOrThrow(bad, new InduLinkQueueTimeoutException(QUEUE_TIMEOUT));
             Task<TResult> pending = null;
             bool can_release = true;
             try
             {
                 ThrowIfDisposed();
                 using var source = CreateOperationCancellation(timeout, token);
-                pending = read(request, source.Token);
-                // 原地写入调用方对象时，驱动退出之前不能把对象交还给调用方。
+                pending = read(source.Token);
                 var completion = has_external_buffer ? pending : pending.WaitAsync(source.Token);
                 var result = await completion.ConfigureAwait(false);
                 source.Token.ThrowIfCancellationRequested();
-                record(result, elapsed.ElapsedMilliseconds);
+                if (record == null) RecordSuccess(elapsed.ElapsedMilliseconds);
+                else record(result, elapsed.ElapsedMilliseconds);
                 return result;
             }
             catch (OperationCanceledException)
             {
                 can_release = false;
                 if (token.IsCancellationRequested) throw;
-                var error = HandleReadTimeout(name, elapsed.ElapsedMilliseconds);
-                return bad == null ? throw error : bad(request, error.Message);
+                return ReturnBadOrThrow(bad, HandleReadTimeout(name, elapsed.ElapsedMilliseconds));
             }
             catch (Exception error) when (error is not ObjectDisposedException || pending != null)
             {
                 RecordFailure(error, IsConnectionFailure(error), elapsed.ElapsedMilliseconds);
                 if (bad == null) throw;
-                return bad(request, error.Message);
+                return bad(error.Message);
             }
             finally
             {
                 _operations.ReleaseAfterDriverTask(can_release ? null : pending, name);
             }
+        }
+
+        // 普通点位用坏质量表示超时，专用协议读取没有质量字段，只能抛出异常。
+        private static TResult ReturnBadOrThrow<TResult>(
+            Func<string, TResult> bad, InduLinkTimeoutException error)
+        {
+            if (bad == null) throw error;
+            return bad(error.Message);
         }
 
         private InduLinkTimeoutException HandleReadTimeout(string name, long elapsed_ms)
@@ -111,7 +123,8 @@ namespace InduLink.Runtime
             ArgumentNullException.ThrowIfNull(request);
             ValidateDeviceId(request.DeviceId);
             var budget = request.Timeout ?? _defaultOperationTimeout;
-            await ExecuteWriteAsync(request, budget, "write", cancellationToken, WriteCoreAsync)
+            await ExecuteWriteAsync(
+                token => WriteCoreAsync(request, token), budget, "write", cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -120,17 +133,22 @@ namespace InduLink.Runtime
         {
             ArgumentNullException.ThrowIfNull(requests);
             if (requests.Count == 0) return;
-            ValidateRequests(requests.Select(item => item.DeviceId));
-            var budget = OperationExecutor.GetBatchTimeout(
-                requests.Select(item => item.Timeout), _defaultOperationTimeout);
+            var budget = _defaultOperationTimeout;
+            foreach (var request in requests)
+            {
+                ValidateDeviceId(request.DeviceId);
+                if (request.Timeout > budget) budget = request.Timeout.Value;
+            }
+
             await ExecuteWriteAsync(
-                requests, budget, "batch write", cancellationToken, WriteManyCoreAsync)
+                token => WriteManyCoreAsync(requests, token), budget, "batch write",
+                cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        private async Task ExecuteWriteAsync<TRequest>(
-            TRequest request, TimeSpan budget, string name, CancellationToken token,
-            Func<TRequest, CancellationToken, Task> write)
+        private async Task ExecuteWriteAsync(
+            Func<CancellationToken, Task> write, TimeSpan budget, string name,
+            CancellationToken token)
         {
             var elapsed = Stopwatch.StartNew();
             var timeout = await AcquireOperationAsync(elapsed, budget, token).ConfigureAwait(false);
@@ -141,7 +159,7 @@ namespace InduLink.Runtime
             {
                 ThrowIfDisposed();
                 using var source = CreateOperationCancellation(timeout, token);
-                pending = write(request, source.Token);
+                pending = write(source.Token);
                 await pending.WaitAsync(source.Token).ConfigureAwait(false);
                 source.Token.ThrowIfCancellationRequested();
                 RecordSuccess(elapsed.ElapsedMilliseconds);
@@ -149,11 +167,7 @@ namespace InduLink.Runtime
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 can_release = false;
-                HandleOperationTimeoutSafely();
-                var cause = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
-                var error = new InduLinkWriteUncertainException(UNKNOWN_WRITE, cause);
-                RecordFailure(error, true, elapsed.ElapsedMilliseconds);
-                throw error;
+                throw HandleWriteTimeout(name, elapsed.ElapsedMilliseconds);
             }
             catch (Exception error)
             {
@@ -168,6 +182,15 @@ namespace InduLink.Runtime
             {
                 _operations.ReleaseAfterDriverTask(can_release ? null : pending, name);
             }
+        }
+
+        private InduLinkWriteUncertainException HandleWriteTimeout(string name, long elapsed_ms)
+        {
+            HandleOperationTimeoutSafely();
+            var cause = new InduLinkTimeoutException($"Industrial {name} operation timed out.");
+            var error = new InduLinkWriteUncertainException(UNKNOWN_WRITE, cause);
+            RecordFailure(error, true, elapsed_ms);
+            return error;
         }
 
         private static Exception GetReportedWriteException(Task coreTask, Exception exception, string uncertainMessage)

@@ -116,10 +116,14 @@ namespace InduLink.Runtime
             }, cancellationToken);
         }
 
+        private const string PROTOCOL_OPERATION = "protocol operation";
+
         protected Task<TResult> ExecuteExclusiveAsync<TResult>(
             Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         {
-            return ExecuteProtocolReadAsync(operation, cancellationToken, false);
+            ArgumentNullException.ThrowIfNull(operation);
+            return ExecuteReadAsync(operation, _defaultOperationTimeout,
+                PROTOCOL_OPERATION, cancellationToken);
         }
 
         protected Task<TResult> ExecuteProtocolReadAsync<TResult>(
@@ -128,10 +132,8 @@ namespace InduLink.Runtime
         {
             ArgumentNullException.ThrowIfNull(operation);
             // 专用读取返回结构体或数组，无法用 Bad 样本表示失败，保留异常契约。
-            return ExecuteReadAsync<Func<CancellationToken, Task<TResult>>, TResult>(
-                operation, _defaultOperationTimeout, "protocol operation", token,
-                static (invoke, token) => invoke(token),
-                (_, elapsed) => RecordSuccess(elapsed), bad: null, has_external_buffer);
+            return ExecuteReadAsync(operation, _defaultOperationTimeout,
+                PROTOCOL_OPERATION, token, has_external_buffer: has_external_buffer);
         }
 
         protected Task ExecuteExclusiveWriteAsync(
@@ -139,7 +141,7 @@ namespace InduLink.Runtime
         {
             ArgumentNullException.ThrowIfNull(operation);
             return ExecuteWriteAsync(operation, _defaultOperationTimeout, "protocol write",
-                cancellationToken, static (invoke, token) => invoke(token));
+                cancellationToken);
         }
 
         public HealthSnapshot GetHealth() => _diagnostics.GetHealth();

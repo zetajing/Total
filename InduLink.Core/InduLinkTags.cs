@@ -117,7 +117,7 @@ namespace InduLink.Runtime
     }
 
     /// <summary>保存一次批量读取的点位定义和对应结果。</summary>
-    public sealed class InduLinkTagReadResult
+    public sealed partial class InduLinkTagReadResult
     {
         private readonly Dictionary<InduLinkTag, int> _tagIndexes;
         private readonly Dictionary<string, int> _addressIndexes;

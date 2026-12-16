@@ -84,6 +84,30 @@ dotnet run --project samples/S7QuickStart -- 1500 192.168.1.20 DB1.DBD8
 先核对[设备设置和地址表](docs/protocol-console.md#siemens-s7)。读取完成后等待一秒再读，
 按 Ctrl+C 退出。连接失败或读取异常时程序报错退出，不在后台持续重连。
 
+#### 一次读取多个变量
+
+沿用上面已连接的 `plc`。点位只需添加一次，轮询时重复调用 `points.ReadAsync()`。
+下面的地址仅作示例，使用前请核对 PLC 的数据类型和偏移。
+
+```csharp
+var points = plc.CreateReadGroup();
+points.AddBool("运行中", "DB1.DBX0.0");
+points.AddFloat("温度", "DB1.DBD8");
+
+var result = await points.ReadAsync();
+bool is_running = result.GetBool("运行中");
+
+// 温度无效时不要把默认值 0 当成实测值。
+if (result.TryGetFloat("温度", out float temperature_value))
+    Console.WriteLine(temperature_value);
+else
+    Console.WriteLine("温度不可用");
+```
+
+组内名称忽略大小写，重名会在添加时抛出异常。取值时，名称缺失、质量异常或转换失败会让
+`GetFloat` 抛出异常，`TryGetFloat` 则返回 `false`。各点的质量和错误信息可在
+`result.Values` 查看。一次批量调用可能拆成多次协议请求，不保证所有值来自同一扫描周期。
+
 #### WinForms 单台采集
 
 用 Visual Studio 打开 [S7WinForms.csproj](samples/S7WinForms/S7WinForms.csproj)，

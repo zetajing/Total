@@ -105,11 +105,6 @@ namespace InduLink.Runtime
                 throw new ArgumentException(string.Format("Request device '{0}' does not match client device '{1}'.", requestDeviceId, DeviceId));
         }
 
-        private void ValidateRequests(IEnumerable<string> deviceIds)
-        {
-            foreach (var deviceId in deviceIds) ValidateDeviceId(deviceId);
-        }
-
         private static CancellationTokenSource CreateOperationCancellation(TimeSpan? timeout, CancellationToken cancellationToken)
         {
             var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

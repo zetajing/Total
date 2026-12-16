@@ -173,6 +173,55 @@ namespace InduLink.Tests
             Assert.That(result.Get<float>("D0"), Is.EqualTo(42.5f));
         }
 
+        [Test]
+        public async Task ReadGroupMixesTypesAndKeepsPreviousResults()
+        {
+            using var client = new RecordingClient();
+            using var cancellation = new CancellationTokenSource();
+            var points = client.CreateReadGroup();
+            points.AddFloat("Speed", "D0");
+            points.AddInt32("Count", "D4");
+
+            var first = await points.ReadAsync(cancellation.Token);
+            Assert.That(client.ReadCalls, Is.EqualTo(1));
+            Assert.That(client.Token, Is.EqualTo(cancellation.Token));
+            Assert.That(first.GetFloat("speed"), Is.EqualTo(42.5f));
+            Assert.That(first.GetInt32("Count"), Is.EqualTo(10));
+
+            points.AddBool("Running", "M0");
+            var second = await points.ReadAsync();
+            Assert.That(second.GetBool("Running"), Is.True);
+            Assert.That(first.TryGetBool("Running", out _), Is.False);
+        }
+
+        [Test]
+        public async Task ReadGroupKeepsGoodValuesWhenOnePointFails()
+        {
+            using var client = new RecordingClient();
+            var points = client.CreateReadGroup();
+            points.AddFloat("Speed", "D0");
+            points.AddFloat("Missing", "D8");
+
+            var result = await points.ReadAsync();
+            Assert.That(result.TryGetFloat("Speed", out float speed), Is.True);
+            Assert.That(speed, Is.EqualTo(42.5f));
+            Assert.That(result.TryGetFloat("Missing", out _), Is.False);
+            Assert.Throws<InduLinkProtocolException>(() => result.GetFloat("Missing"));
+        }
+
+        [Test]
+        public void RejectInvalidGroupsBeforeCommunication()
+        {
+            using var client = new RecordingClient();
+            var points = client.CreateReadGroup();
+            Assert.Throws<InvalidOperationException>(() => points.ReadAsync());
+            points.AddFloat("Speed", "D0");
+            Assert.Throws<ArgumentException>(() => points.AddFloat(" speed ", "D2"));
+            var cancelled = new CancellationToken(true);
+            Assert.Throws<OperationCanceledException>(() => points.ReadAsync(cancelled));
+            Assert.That(client.ReadCalls, Is.Zero);
+        }
+
         private static InduLinkConfiguredClient CreateDevice(RecordingClient client)
         {
             return new InduLinkConfiguredClient("line", client, new TagTable(new InduLinkTag[]
@@ -199,10 +248,22 @@ namespace InduLink.Tests
                 ReadCalls++;
                 Requests = requests.ToArray();
                 Token = cancellationToken;
-                return Task.FromResult(new BatchReadResult(requests.Select(request => new DataValue(
-                    request.Address, request.DataType,
-                    request.Address == "D0" ? 42.5f : request.Address == "D2" ? 23.25f : 10,
-                    null, QualityStatus.Good, DateTimeOffset.UtcNow, null)).ToArray()));
+                var values = new List<DataValue>();
+                foreach (var request in Requests)
+                {
+                    object value = request.Address switch
+                    {
+                        "D0" => 42.5f,
+                        "D2" => 23.25f,
+                        "M0" => true,
+                        "D8" => null,
+                        _ => 10
+                    };
+                    var quality = value == null ? QualityStatus.Bad : QualityStatus.Good;
+                    values.Add(new DataValue(request.Address, request.DataType, value, null,
+                        quality, DateTimeOffset.UtcNow, value == null ? "Unavailable" : null));
+                }
+                return Task.FromResult(new BatchReadResult(values));
             }
 
             public Task ConnectAsync(CancellationToken token) => Task.CompletedTask;
