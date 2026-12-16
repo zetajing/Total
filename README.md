@@ -174,6 +174,7 @@ bool running = values.GetByName<bool>("Running");
 从 [文档总览](docs/README.md) 选择入口：
 
 - [入门、选择引用方式和排错](docs/architecture.md#使用路线)
+- [S7 只读采集手册：命名读取、200 ms 周期订阅、缓存和 WinForms](docs/polling.md)
 - [协议最小示例与现场注意事项](docs/protocols.md)
 - [其他协议完整控制台示例、类型对照与排错](docs/protocol-console.md)
 - [SQL Server/MySQL 历史存储](docs/storage.md)

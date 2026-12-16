@@ -7,6 +7,7 @@
 | 需求 | 文档 |
 | --- | --- |
 | 了解模块边界、命名空间、配置和运行时 | [架构与配置](architecture.md) |
+| 复制 S7 单次读取、周期订阅、缓存过期和 WinForms 启停代码 | [只读采集手册](polling.md) |
 | 复制单协议 Options + Client 示例 | [协议参考](protocols.md) |
 | 从控制台接入 ADS，读取基础类型、字符串、时间和数组 | [ADS 控制台实战](protocols.md#ads-控制台实战) |
 | 在未安装 TwinCAT 的机器上部署独立 ADS Router | [TwinCAT ADS](protocols.md#twincat-ads) |
