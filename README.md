@@ -48,6 +48,8 @@ $release = "artifacts/InduLink-$(Get-Date -Format yyyyMMdd-HHmmss)"
 
 ## 快速开始
 
+**[十批开发手册与 API 索引](docs/api/README.md)**　按协议查方法签名、参数、返回值和可复制的调用代码。直接建项目可用[实战程序](docs/api/practice.md)或[多设备 WinForms](docs/api/winforms.md)，现场异常见[故障排查](docs/api/troubleshooting.md)。
+
 想直接复制完整程序，请打开 [SDK 开发手册](docs/sdk-recipes.md)。可按任务选择读写、宿主缓存、TCP、MES 和历史查询，也可查阅[各协议入口](docs/sdk-recipes.md#按协议找完整入口)。
 
 环境要求：Windows、Visual Studio 2022 或 .NET 8 SDK。WPF/WinForms 项目使用 `net8.0-windows`，Snap7Server 使用 x86 目标。

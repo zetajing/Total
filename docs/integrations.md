@@ -208,7 +208,7 @@ netsh http add sslcert ipport=0.0.0.0:8088 certhash=<证书指纹> appid="{11111
 `Overwrite=false` 在提交时仍生效。需为临时文件预留磁盘空间，进程被强制终止可能留下临时文件。
 `Resume=true` 直接续写目标文件，失败后保留部分数据供下次续传。若服务器不支持校验，仍会提交下载结果，此时 `WasVerified=false`。
 
-客户端默认使用显式 FTPS 和被动模式。明文 FTP 必须同时设置 `UseTls=false` 和 `AllowInsecureFtp=true`。`RemoteRoot` 是客户端可见根目录，路径规范化会拒绝原始或多重 URL 编码的 `..` 越界。
+客户端默认使用显式 FTPS 和被动模式。[FtpClientOptions](../InduLink.FileTransfer.Ftp/Ftp/FtpClientOptions.cs) 通过 `SecurityMode` 选择连接模式。明文 FTP 必须同时设置 `SecurityMode = FtpSecurityMode.Plain` 和 `AllowInsecureFtp = true`。`RootPath` 是客户端可见根目录，路径规范化会拒绝原始或多重 URL 编码的 `..` 越界。见[显式 FTPS 目录查询](api/practice.md#09-httpwebsocket-与-ftp)。
 
 项目不内嵌 FTP Server，也不远程管理 IIS FTP 或 FileZilla；SFTP 属于 SSH 文件传输，v1 不支持。真实 FTP/FTPS 集成测试默认跳过，可设置 `INDUSTRIAL_FTP_TEST_HOST` 后再配置端口、账号、密码、安全级别、根目录和证书指纹执行。
 
