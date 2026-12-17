@@ -1,5 +1,7 @@
 # 协议参考
 
+先查[公共读写方法和返回类型](sdk-recipes.md#方法速查)，再按本页核对协议特有的地址、长度和连接参数。完整入口见[按协议选择程序](sdk-recipes.md#按协议找完整入口)。
+
 本页集中收录所有 canonical 协议键的直接客户端示例。示例使用当前的 `Options + Client` API，不依赖已删除的静态工厂或 `SimpleClient`。
 
 从新建控制台开始接入时，可直接使用 [Modbus TCP/RTU、S7、MC、OPC UA、MQTT、Redis 完整实战](protocol-console.md)；[ADS 完整实战](#ads-控制台实战)见本页对应章节。完整实战默认只读，写入需要显式开启。

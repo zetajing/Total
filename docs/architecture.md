@@ -42,6 +42,8 @@ SDK 类库当前目标框架为 `net8.0`，WPF/WinForms 应用目标框架为 `n
 
 ## 配置驱动运行
 
+可将本节两份 JSON 与[设备宿主完整程序](sdk-recipes.md#设备宿主)配套使用。程序按命令行指定的点名检查缓存，并在退出时等待宿主停止。
+
 ```csharp
 var sdk = InduLinkSdk.CreateDefault();
 var config = sdk.LoadConfiguration("Config/devices.json");

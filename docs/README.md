@@ -6,6 +6,11 @@
 
 | 需求 | 文档 |
 | --- | --- |
+| 从零建立项目、选择方法、复制完整程序 | [SDK 开发手册](sdk-recipes.md) · [方法速查](sdk-recipes.md#方法速查) |
+| 区分单点、批量、写入确认与回读 | [读取](sdk-recipes.md#单点和批量读取) · [写入](sdk-recipes.md#写入与核对) |
+| 管理多台设备，区分缓存与直接读取 | [设备宿主](sdk-recipes.md#设备宿主) |
+| TCP 本机回环、粘包和拆包 | [Socket 收发](sdk-recipes.md#socket-收发) |
+| 按业务码判断 MES 请求，查询历史记录 | [MES 请求](sdk-recipes.md#mes-请求) · [历史数据](sdk-recipes.md#历史数据) |
 | 了解模块边界、命名空间、配置和运行时 | [架构与配置](architecture.md) |
 | 复制 S7 单次读取、周期订阅、缓存过期和 WinForms 启停代码 | [只读采集手册](polling.md) |
 | 复制单协议 Options + Client 示例 | [协议参考](protocols.md) |
@@ -18,6 +23,8 @@
 | 启动 Modbus TCP / OPC UA 虚拟服务并编辑点位 | [本地虚拟协议服务](protocol-simulators.md) |
 
 ## 维护项目
+
+修改公共 API 后，在根目录执行 `powershell -NoProfile -File ./tools/Test-DocExamples.ps1`。[脚本](../tools/Test-DocExamples.ps1)只编译选定的完整示例，[覆盖范围](sdk-recipes.md#如何验证代码)不含全部行内片段和真实设备验证。
 
 | 需求 | 文档 |
 | --- | --- |

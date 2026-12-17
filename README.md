@@ -48,6 +48,8 @@ $release = "artifacts/InduLink-$(Get-Date -Format yyyyMMdd-HHmmss)"
 
 ## 快速开始
 
+想直接复制完整程序，请打开 [SDK 开发手册](docs/sdk-recipes.md)。可按任务选择读写、宿主缓存、TCP、MES 和历史查询，也可查阅[各协议入口](docs/sdk-recipes.md#按协议找完整入口)。
+
 环境要求：Windows、Visual Studio 2022 或 .NET 8 SDK。WPF/WinForms 项目使用 `net8.0-windows`，Snap7Server 使用 x86 目标。
 
 ```powershell

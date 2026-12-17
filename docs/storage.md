@@ -1,5 +1,7 @@
 # 历史存储
 
+从[历史数据完整程序](sdk-recipes.md#历史数据)开始，可选择 SQL Server 或 MySQL，按记录 ID 读取一页。初始化可能建表，先核对目标库和权限。
+
 SDK 提供 SQL Server 和 MySQL 两种 `IInduLinkHistoryStore` 实现。二者保存相同的 `InduLinkDataRecord`，支持初始化、批量写入、条件查询、分页、最新值、增量读取、删除和保留期清理。采集代码只依赖接口，数据库类型只在应用创建入口决定。
 
 Redis 不属于关系型历史库提供程序，仍是独立的 `InduLink.Protocols.Redis`，用于 Key/Value 通信与缓存集成。

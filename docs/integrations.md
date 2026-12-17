@@ -4,6 +4,8 @@
 
 ## MES HTTP JSON
 
+完整命令行程序见 [MES 请求与业务码判断](sdk-recipes.md#mes-请求)。下面的片段只演示发送。
+
 MES 不内置 FACHECK、FATRACK、FANUM 或其他固定业务流程，只提供开放式 JSON 发送和接收。
 
 发送端：
@@ -209,6 +211,17 @@ netsh http add sslcert ipport=0.0.0.0:8088 certhash=<证书指纹> appid="{11111
 客户端默认使用显式 FTPS 和被动模式。明文 FTP 必须同时设置 `UseTls=false` 和 `AllowInsecureFtp=true`。`RemoteRoot` 是客户端可见根目录，路径规范化会拒绝原始或多重 URL 编码的 `..` 越界。
 
 项目不内嵌 FTP Server，也不远程管理 IIS FTP 或 FileZilla；SFTP 属于 SSH 文件传输，v1 不支持。真实 FTP/FTPS 集成测试默认跳过，可设置 `INDUSTRIAL_FTP_TEST_HOST` 后再配置端口、账号、密码、安全级别、根目录和证书指纹执行。
+
+## 常用网络方法速查
+
+| 对象和调用 | 返回与处理 |
+| --- | --- |
+| [HttpApiClient](../InduLink.Web/Http/HttpApiClient.cs) 的 SendAsync(request, token) | 等待得到 HttpApiResponse。请求的 Method、Uri、Headers、Content 和 ContentType 按服务端约定填写，限制响应大小。 |
+| [WebSocket 客户端](../InduLink.Web/WebSockets/InduLinkWebSocketClient.cs) 的 ConnectAsync、SendTextAsync、SendBinaryAsync、CloseAsync | 等待连接完成后发送 string 或 byte[]，各方法最后传取消令牌。结束时关闭并释放。 |
+| [WebSocket 服务端](../InduLink.Web/WebSockets/InduLinkWebSocketServer.cs) 的 SendTextAsync(sessionId, text, token) | 按会话发送，重连后核对新会话。BroadcastTextAsync(text, token) 会面向多个连接。 |
+| [FTP 客户端](../InduLink.FileTransfer.Ftp/Ftp/FtpFileClient.cs) 的 CheckHealthAsync(token)、ProbeCapabilitiesAsync(token) | 分别返回 FtpClientHealth 和 FtpServerCapabilities。连接成功后再核对服务端可用功能。 |
+| [UploadFileAsync](../InduLink.FileTransfer.Ftp/Ftp/FtpFileClient.Transfers.cs) | 依次传本地路径、远端路径、FtpUploadOptions、进度对象、取消令牌，等待 FtpTransferResult。 |
+| DownloadFileAsync | 依次传远端路径、本地路径、FtpDownloadOptions、进度对象、取消令牌。检查 WasVerified 后再按业务要求接收文件。 |
 
 ## v1 边界
 
