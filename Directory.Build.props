@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- 正式版本唯一来源。Git 标签必须等于 v 加此值。 -->
+    <VersionPrefix>1.0.0</VersionPrefix>
+  </PropertyGroup>
+</Project>

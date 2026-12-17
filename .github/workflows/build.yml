@@ -3,6 +3,7 @@ name: Build and test
 on:
   push:
     branches: [ master, 'codex/**' ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
   workflow_dispatch:
@@ -12,7 +13,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   sdk:
@@ -25,7 +26,7 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet build InduLink.Tests/InduLink.Tests.csproj -c Release
       - name: Test SDK including local OPC UA server
-        run: dotnet test InduLink.Tests/InduLink.Tests.csproj -c Release --no-build --no-restore --filter "Name!~Mc&Name!~MC&Name!~Mitsubishi&Name!~mitsubishi&TestCategory!=DatabaseIntegration&TestCategory!=Snap7Integration" --logger "trx;LogFileName=sdk.trx"
+        run: dotnet test InduLink.Tests/InduLink.Tests.csproj -c Release --no-build --no-restore --filter "TestCategory!=DatabaseIntegration&TestCategory!=Snap7Integration" --logger "trx;LogFileName=sdk.trx"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -110,3 +111,68 @@ jobs:
         with:
           name: database-test-results
           path: '**/TestResults/*.trx'
+
+  package:
+    name: Validate version, examples and release archives
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Check tag and changelog
+        run: ./tools/New-Release.ps1 -Tag $env:GITHUB_REF_NAME -CheckOnly
+      - name: Compile documentation examples
+        run: ./tools/Test-DocExamples.ps1
+      - name: Build and verify release files
+        run: ./tools/New-Release.ps1 -Tag $env:GITHUB_REF_NAME -OutputDirectory artifacts/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            artifacts/dist/assets/*
+            artifacts/dist/notes.md
+
+  release:
+    name: Publish verified stable release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [sdk, build, databases, package]
+    permissions:
+      contents: write
+    concurrency: stable-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+      - name: Verify draft assets before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          (cd assets && sha256sum --check SHA256.txt)
+          versions=$(gh release list --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+          while read -r old; do
+            [[ "$old" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            if [[ "$old" == "$TAG" || "$(printf '%s\n' "$TAG" "$old" | sort -V | tail -1)" != "$TAG" ]]; then
+              echo "Refusing to overwrite or downgrade $old"
+              exit 1
+            fi
+          done <<< "$versions"
+          gh release create "$TAG" --draft --verify-tag --target "$GITHUB_SHA" \
+            --title "InduLink $TAG" --notes-file notes.md \
+            assets/DLL.zip assets/WinForms.zip assets/Documentation.zip assets/SHA256.txt
+          gh release download "$TAG" --dir downloaded
+          cmp assets/SHA256.txt downloaded/SHA256.txt
+          (cd downloaded && sha256sum --check SHA256.txt)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
