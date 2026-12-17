@@ -2,7 +2,7 @@
 
 [十批手册目录](README.md) · [完整程序与调用环境](../sdk-recipes.md#socket-收发) · [异常处理](troubleshooting.md)
 
-引用 `InduLink.Protocols.Socket`。下面按声明类型列出 22 个公开方法和构造函数，重载分别展示。事件式端点的属性、事件、分帧和重连策略见[消息收发手册](tcp-messages.md)。
+引用 `InduLink.Protocols.Socket`。下面按声明类型列出 29 个公开方法和构造函数，重载分别展示。事件式端点的属性、事件、分帧和重连策略见[消息收发手册](tcp-messages.md)。
 
 先引入所在命名空间。直接调用行使用参数表里的变量和已有实例 target，泛型 T 换成对应类型。展开代码可复制到单独的 .cs 文件，按示例方法签名传入实参。示例显式传入可选参数，直接调用 SDK 时可按签名省略。
 
@@ -13,6 +13,7 @@
 - [TcpMessageServer](#tcpmessageserver) · 5 项
 - [TcpMessageSession](#tcpmessagesession) · 3 项
 - [TcpSocketServerHost](#tcpsocketserverhost) · 4 项
+- [SerialMessageClient](#serialmessageclient) · 7 项
 
 ## ISocketProtocolAdapter
 
@@ -788,6 +789,242 @@ public static class TcpSocketServerHostExample22
         System.Threading.CancellationToken cancellationToken)
     {
         return target.StopAsync(cancellationToken);
+    }
+}
+```
+
+</details>
+
+## SerialMessageClient
+
+命名空间 `InduLink.Protocols.Socket`。
+
+### SerialMessageClient 构造函数 · 23
+
+用给定参数构造 SerialMessageClient，调用方负责管理实例的生命周期。
+
+`SerialMessageClient(string port_name, int baud_rate = 9600, int data_bits = 8, Parity parity = Parity.None, StopBits stop_bits = StopBits.One)` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L50)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `port_name` | `string` | 串口名称，如 COM3 |
+| `baud_rate` | `int` | 波特率，默认 9600，需与仪器一致 |
+| `data_bits` | `int` | 每个字符的数据位数，默认 8 |
+| `parity` | `System.IO.Ports.Parity` | 奇偶校验，默认 None |
+| `stop_bits` | `System.IO.Ports.StopBits` | 停止位，默认 One |
+
+**返回**　返回新建的 `InduLink.Protocols.Socket.SerialMessageClient` 实例。
+
+**直接调用**　`var result = new SerialMessageClient(port_name, baud_rate, data_bits, parity, stop_bits);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample23
+{
+    public static InduLink.Protocols.Socket.SerialMessageClient CreateSerialMessageClient(
+        string port_name,
+        int baud_rate,
+        int data_bits,
+        System.IO.Ports.Parity parity,
+        System.IO.Ports.StopBits stop_bits)
+    {
+        return new InduLink.Protocols.Socket.SerialMessageClient(port_name, baud_rate, data_bits, parity, stop_bits);
+    }
+}
+```
+
+</details>
+
+### CloseAsync · 24
+
+停止接收和重开，等待当前读写退出后释放端口。
+
+`Task CloseAsync()` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L234)
+
+无需传入参数。
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.CloseAsync();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample24
+{
+    public static System.Threading.Tasks.Task CloseAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target)
+    {
+        return target.CloseAsync();
+    }
+}
+```
+
+</details>
+
+### DisposeAsync · 25
+
+永久关闭此实例。
+
+`ValueTask DisposeAsync()` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L244)
+
+无需传入参数。
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.DisposeAsync();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample25
+{
+    public static System.Threading.Tasks.ValueTask DisposeAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target)
+    {
+        return target.DisposeAsync();
+    }
+}
+```
+
+</details>
+
+### OpenAsync · 26
+
+打开并启动接收。首次打开失败向调用方抛出，token 仅控制启动。
+
+`Task OpenAsync(CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L83)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+声明或方法体中可见的异常包括 `InvalidOperationException`、`ArgumentException`、`ArgumentOutOfRangeException`。
+
+**直接调用**　`await target.OpenAsync(token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample26
+{
+    public static System.Threading.Tasks.Task OpenAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target,
+        System.Threading.CancellationToken token)
+    {
+        return target.OpenAsync(token);
+    }
+}
+```
+
+</details>
+
+### SendAsync · 27
+
+串行发送。排队最多 2 秒，底层同步写开始后等待真实结果，不重发。
+
+`Task SendAsync(byte[] data, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L215)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `data` | `byte[]` | 正文原始字节，不需要附加帧头和结束符 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　超时或取消可能发生在发送之后。先核对执行结果，避免重复提交。
+
+声明或方法体中可见的异常包括 `InvalidOperationException`、`TimeoutException`、`IOException`。
+
+**直接调用**　`await target.SendAsync(data, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample27
+{
+    public static System.Threading.Tasks.Task SendAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target,
+        byte[] data,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendAsync(data, token);
+    }
+}
+```
+
+</details>
+
+### SendHexAsync · 28
+
+发送偶数位无空格十六进制负载。
+
+`Task SendHexAsync(string hex, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L211)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `hex` | `string` | 十六进制字节串，允许空格分隔 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendHexAsync(hex, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample28
+{
+    public static System.Threading.Tasks.Task SendHexAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target,
+        string hex,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendHexAsync(hex, token);
+    }
+}
+```
+
+</details>
+
+### SendTextAsync · 29
+
+使用指定编码发送文本，自动封帧。
+
+`Task SendTextAsync(string text, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/SerialMessageClient.cs#L207)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `text` | `string` | 输入文本 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendTextAsync(text, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class SerialMessageClientExample29
+{
+    public static System.Threading.Tasks.Task SendTextAsync(
+        InduLink.Protocols.Socket.SerialMessageClient target,
+        string text,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendTextAsync(text, token);
     }
 }
 ```

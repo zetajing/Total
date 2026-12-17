@@ -1,6 +1,6 @@
 # 文档总览
 
-[TCP Server 与 Client 持续收发、重连及双窗体联调](api/tcp-messages.md)
+[八批通信示例与中文手册](api/device-guide/README.md) · [TCP Server 与 Client 持续收发、重连及双窗体联调](api/tcp-messages.md)
 
 从 [十批开发手册](api/README.md) 按模块查找方法、重载、参数和代码。需要完整项目入口时看 [实战示例](api/practice.md)、[多设备 WinForms 窗体](api/winforms.md)。遇到异常先查 [症状与处理](api/troubleshooting.md)。
 

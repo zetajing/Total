@@ -42,9 +42,14 @@ function Export-Example($project) {
 foreach ($project in Get-ChildItem "$samples/*WinForms/*.csproj") {
     Export-Example $project
 }
-Copy-Item (Join-Path $samples 'README.md') $release
+# 合集在仓库外使用，随包附上手册正文。源码和项目引用链接仍以仓库目录为准。
+$guide = Join-Path $release 'device-guide'
+Copy-Item (Join-Path $root 'docs/api/device-guide') $guide -Recurse
+Copy-Item (Join-Path $root 'docs/api/tcp-messages.md') $release
+$readme = Get-Content (Join-Path $samples 'README.md') -Raw -Encoding UTF8
+$readme.Replace('../docs/api/', './') | Set-Content "$release/README.md" -Encoding UTF8
 Compress-Archive -LiteralPath $modules,"$release/DLL-README.md" -DestinationPath "$release/DLL.zip"
-Compress-Archive -Path "$release/packages/*.zip","$release/README.md" -DestinationPath "$release/WinForms.zip"
+Compress-Archive -Path "$release/packages/*.zip","$release/README.md",$guide,"$release/tcp-messages.md" -DestinationPath "$release/WinForms.zip"
 Get-FileHash "$release/*.zip","$release/packages/*.zip" | ForEach-Object {
     $relative = [IO.Path]::GetRelativePath($release, $_.Path)
     "$($_.Hash)  $relative"

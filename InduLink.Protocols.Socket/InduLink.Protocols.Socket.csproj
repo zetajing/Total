@@ -6,6 +6,7 @@
     <AssemblyName>InduLink.Protocols.Socket</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
     <ProjectReference Include="..\InduLink.Abstractions\InduLink.Abstractions.csproj" />
     <ProjectReference Include="..\InduLink.Core\InduLink.Core.csproj" />
     <ProjectReference Include="..\InduLink.Transport\InduLink.Transport.csproj" />

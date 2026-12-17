@@ -2,7 +2,7 @@
 
 [十批手册目录](README.md) · [完整程序与调用环境](../protocol-console.md#mqtt) · [异常处理](troubleshooting.md)
 
-引用 `InduLink.Protocols.Mqtt`。下面按声明类型列出 23 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
+引用 `InduLink.Protocols.Mqtt`。下面按声明类型列出 24 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
 
 先引入所在命名空间。直接调用行使用参数表里的变量和已有实例 target，泛型 T 换成对应类型。展开代码可复制到单独的 .cs 文件，按示例方法签名传入实参。示例显式传入可选参数，直接调用 SDK 时可按签名省略。
 
@@ -11,7 +11,7 @@
 - [MqttBrokerClientSession](#mqttbrokerclientsession) · 1 项
 - [MqttBrokerMessageReceivedEventArgs](#mqttbrokermessagereceivedeventargs) · 1 项
 - [MqttBrokerService](#mqttbrokerservice) · 6 项
-- [MqttClient](#mqttclient) · 8 项
+- [MqttClient](#mqttclient) · 9 项
 - [MqttConnectionChangedEventArgs](#mqttconnectionchangedeventargs) · 1 项
 - [MqttMessageReceivedEventArgs](#mqttmessagereceivedeventargs) · 1 项
 
@@ -773,6 +773,41 @@ public static class MqttClientExample21
         InduLink.Protocols.Mqtt.MqttClient target)
     {
         target.UseHostReconnect();
+    }
+}
+```
+
+</details>
+
+### PublishTextAsync · 24
+
+向指定主题发布 UTF-8 文本。沿用客户端 QoS 与保留设置，失败时不做业务重发。
+
+`Task PublishTextAsync(string topic, string text, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Mqtt/Mqtt/MqttClient.Messages.cs#L16)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `topic` | `string` | 完整发布主题 |
+| `text` | `string` | 输入文本 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.PublishTextAsync(topic, text, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class MqttClientExample24
+{
+    public static System.Threading.Tasks.Task PublishTextAsync(
+        InduLink.Protocols.Mqtt.MqttClient target,
+        string topic,
+        string text,
+        System.Threading.CancellationToken token)
+    {
+        return target.PublishTextAsync(topic, text, token);
     }
 }
 ```

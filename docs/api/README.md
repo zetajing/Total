@@ -1,6 +1,6 @@
 # InduLink 十批开发手册
 
-[TCP Server 与 Client 持续收发、重连及双窗体联调](tcp-messages.md)
+[八批通信示例与中文手册](device-guide/README.md) · [TCP Server 与 Client 持续收发、重连及双窗体联调](tcp-messages.md)
 
 初次使用先打开[完整程序](practice.md)，选择一个任务，复制对应的 C# 代码块。已有项目直接按下表查方法。想定位故障时先看[按症状查错](troubleshooting.md)。
 
@@ -31,11 +31,11 @@ SDK 的协议客户端继承 [InduLinkClientBase](core.md#indulinkclientbase) �
 
 ## 方法目录与核对范围
 
-下面按当前 22 个 SDK 程序集列出 **724 个显式公开声明**，包含普通方法、接口方法、扩展方法、构造函数及重载。按声明计数，不重复展开每个派生类的继承成员。属性和事件在相关流程中讲解，不单列属性访问器、自动生成的默认构造函数、记录类型自动生成的比较和解构方法、内部实现、Demo 私有窗体事件或第三方库 API。
+下面按当前 22 个 SDK 程序集列出 **741 个显式公开声明**，包含普通方法、接口方法、扩展方法、构造函数及重载。按声明计数，不重复展开每个派生类的继承成员。属性和事件在相关流程中讲解，不单列属性访问器、自动生成的默认构造函数、记录类型自动生成的比较和解构方法、内部实现、Demo 私有窗体事件或第三方库 API。
 
 | 程序集 | 声明数 | 核心内容 |
 | --- | ---: | --- |
-| [InduLink.Core](core.md) | 173 | 快捷读写、Tag、结果、轮询、计划 |
+| [InduLink.Core](core.md) | 182 | 快捷读写、Tag、结果、轮询、计划 |
 | [InduLink.Abstractions](abstractions.md) | 82 | 客户端契约、请求、结果、质量、异常、日志 |
 | [InduLink](indulink.md) | 10 | 默认注册、配置加载、客户端和宿主创建 |
 | [InduLink.Protocols.S7](protocols-s7.md) | 16 | DB、地址、字符串和类布局 |
@@ -45,7 +45,7 @@ SDK 的协议客户端继承 [InduLinkClientBase](core.md#indulinkclientbase) �
 | [InduLink.Protocols.Ads](protocols-ads.md) | 20 | 符号、数组、通知、批量错误 |
 | [InduLink.Protocols.Ads.Router](protocols-ads-router.md) | 9 | 路由配置、校验、启停 |
 | [InduLink.Protocols.OpcUa](protocols-opcua.md) | 4 | NodeId 和原生订阅 |
-| [InduLink.Protocols.Mqtt](protocols-mqtt.md) | 23 | 消息、会话、客户端和 Broker |
+| [InduLink.Protocols.Mqtt](protocols-mqtt.md) | 24 | 消息、会话、客户端和 Broker |
 | [InduLink.Protocols.Redis](protocols-redis.md) | 8 | 连接复用、单键和多键 |
 | [InduLink.Runtime](runtime.md) | 90 | 配置、宿主、点表、监控、数据流 |
 | [InduLink.Gateway](gateway.md) | 15 | Web 网关、MQTT 桥接 |
@@ -54,7 +54,7 @@ SDK 的协议客户端继承 [InduLinkClientBase](core.md#indulinkclientbase) �
 | [InduLink.Storage.MySql](storage-mysql.md) | 12 | MySQL 历史查询与维护 |
 | [InduLink.Web](web.md) | 42 | HTTP 和 WebSocket 客户端、服务端 |
 | [InduLink.FileTransfer.Ftp](filetransfer-ftp.md) | 24 | FTP、FTPS、文件传输 |
-| [InduLink.Protocols.Socket](protocols-socket.md) | 22 | Socket 适配器和服务端 |
+| [InduLink.Protocols.Socket](protocols-socket.md) | 29 | Socket 适配器和服务端 |
 | [InduLink.Transport](transport.md) | 41 | TCP 传输、会话及消息分帧 |
 | [InduLink.Simulation](simulation.md) | 12 | 仿真点位及模拟服务 |
 

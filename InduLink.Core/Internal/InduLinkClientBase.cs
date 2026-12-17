@@ -46,6 +46,10 @@ namespace InduLink.Runtime
 
         protected IInduLinkLogger Logger { get { return _logger; } }
 
+        // 即使断开和重连都发生在两次采样之间，也不能跨连接判断边沿。
+        private long _connection_generation;
+        internal long ConnectionGeneration => Interlocked.Read(ref _connection_generation);
+
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             var stopwatch = Stopwatch.StartNew();
@@ -56,6 +60,7 @@ namespace InduLink.Runtime
                 _diagnostics.SetStatus(ConnectionStatus.Connecting);
                 _logger.Info(string.Format("CONNECT begin | Device={0} | Protocol={1}", DeviceId, Kind));
                 await ConnectCoreAsync(cancellationToken).ConfigureAwait(false);
+                Interlocked.Increment(ref _connection_generation);
                 RecordSuccess(stopwatch.ElapsedMilliseconds);
                 _logger.Info(string.Format("CONNECT completed | Device={0} | Protocol={1} | Elapsed={2}ms", DeviceId, Kind, stopwatch.ElapsedMilliseconds));
             }

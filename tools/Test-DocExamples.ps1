@@ -110,6 +110,9 @@ try {
     $manual = Get-Content "$root/docs/sdk-recipes.md" -Raw -Encoding UTF8
     $manual += "`n" + (Get-Content "$root/docs/api/practice.md" -Raw -Encoding UTF8)
     $manual += "`n" + (Get-Content "$root/docs/api/tcp-messages.md" -Raw -Encoding UTF8)
+    foreach ($number in 1..8) {
+        $manual += "`n" + (Get-Content "$root/docs/api/device-guide/0$number.md" -Raw -Encoding UTF8)
+    }
     $examples = [regex]::Matches($manual, '(?ms)^<!-- example: ([\w]+) ([\w.]+) -->\s*```csharp\r?\n(.*?)^```\s*$')
     if (!$examples.Count -or $examples.Count -ne [regex]::Matches($manual, '(?m)^```csharp').Count) {
         throw 'Missing example marker in sdk-recipes.md or API manuals'

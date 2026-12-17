@@ -2,7 +2,7 @@
 
 [十批手册目录](README.md) · [完整程序与调用环境](../sdk-recipes.md#单点和批量读取) · [异常处理](troubleshooting.md)
 
-引用 `InduLink.Core`。下面按声明类型列出 173 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
+引用 `InduLink.Core`。下面按声明类型列出 182 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
 
 先引入所在命名空间。直接调用行使用参数表里的变量和已有实例 target，泛型 T 换成对应类型。展开代码可复制到单独的 .cs 文件，按示例方法签名传入实参。示例显式传入可选参数，直接调用 SDK 时可按签名省略。
 
@@ -26,6 +26,9 @@
 - [Tag](#tag) · 21 项
 - [WriteOutcome](#writeoutcome) · 1 项
 - [WriteSequence](#writesequence) · 1 项
+- [DeviceStatusExtensions](#devicestatusextensions) · 1 项
+- [VariableMonitor](#variablemonitor) · 2 项
+- [VariableMonitorExtensions](#variablemonitorextensions) · 6 项
 
 ## BatchPlanDiagnostics
 
@@ -275,7 +278,7 @@ public static class IInduLinkProtocolProviderExample6
 
 建立连接。等待成功后再发起读写。
 
-`Task ConnectAsync(CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L49)
+`Task ConnectAsync(CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L53)
 
 | 参数 | 类型 | 用法 |
 | --- | --- | --- |
@@ -308,7 +311,7 @@ public static class InduLinkClientBaseExample7
 
 主动断开连接，停止使用原会话的数据。
 
-`Task DisconnectAsync(CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L73)
+`Task DisconnectAsync(CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L78)
 
 | 参数 | 类型 | 用法 |
 | --- | --- | --- |
@@ -431,7 +434,7 @@ public static class InduLinkClientBaseExample11
 
 取得连接状态与最近操作信息，不产生新的设备采样。
 
-`HealthSnapshot GetHealth()` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L147)
+`HealthSnapshot GetHealth()` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L152)
 
 无需传入参数。
 
@@ -529,7 +532,7 @@ public static class InduLinkClientBaseExample14
 
 注册订阅并保存订阅标识，后续由回调接收数据。
 
-`Task<string> SubscribeAsync(SubscriptionRequest request, EventHandler<SubscriptionEvent> handler, CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L88)
+`Task<string> SubscribeAsync(SubscriptionRequest request, EventHandler<SubscriptionEvent> handler, CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L93)
 
 | 参数 | 类型 | 用法 |
 | --- | --- | --- |
@@ -568,7 +571,7 @@ public static class InduLinkClientBaseExample15
 
 按注册时保存的标识撤销订阅。
 
-`Task UnsubscribeAsync(string subscriptionId, CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L99)
+`Task UnsubscribeAsync(string subscriptionId, CancellationToken cancellationToken)` · [源码](../../InduLink.Core/Internal/InduLinkClientBase.cs#L104)
 
 | 参数 | 类型 | 用法 |
 | --- | --- | --- |
@@ -6344,6 +6347,330 @@ public static class WriteSequenceExample173
         System.Threading.CancellationToken token)
     {
         return InduLink.Runtime.WriteSequence.WriteWithResultsAsync(client, requests, token);
+    }
+}
+```
+
+</details>
+
+## DeviceStatusExtensions
+
+命名空间 `InduLink.Diagnostics`。
+
+### GetDeviceStatus · 174
+
+捕获本机状态。健康状态和计数来自连续读取，不是同一事务。
+
+`static DeviceStatus GetDeviceStatus(this IInduLinkClient client)` · [源码](../../InduLink.Core/DeviceStatus.cs#L10)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+
+**返回**　返回 `InduLink.Diagnostics.DeviceStatus`。
+
+**直接调用**　`var result = client.GetDeviceStatus();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class DeviceStatusExtensionsExample174
+{
+    public static InduLink.Diagnostics.DeviceStatus GetDeviceStatus(
+        InduLink.Abstractions.IInduLinkClient client)
+    {
+        return InduLink.Diagnostics.DeviceStatusExtensions.GetDeviceStatus(client);
+    }
+}
+```
+
+</details>
+
+## VariableMonitor
+
+命名空间 `InduLink.Runtime`。
+
+### DisposeAsync · 175
+
+取消订阅，设备由调用方管理。
+
+`ValueTask DisposeAsync()` · [源码](../../InduLink.Core/VariableMonitor.cs#L138)
+
+类型约束 `where T : struct`。
+
+无需传入参数。
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.DisposeAsync();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExample175
+{
+    public static System.Threading.Tasks.ValueTask DisposeAsync<T>(
+        InduLink.Runtime.VariableMonitor<T> target)
+        where T : struct
+    {
+        return target.DisposeAsync();
+    }
+}
+```
+
+</details>
+
+### StopAsync · 176
+
+停止本订阅。并发调用等待同一次取消操作。
+
+`Task StopAsync()` · [源码](../../InduLink.Core/VariableMonitor.cs#L128)
+
+类型约束 `where T : struct`。
+
+无需传入参数。
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.StopAsync();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExample176
+{
+    public static System.Threading.Tasks.Task StopAsync<T>(
+        InduLink.Runtime.VariableMonitor<T> target)
+        where T : struct
+    {
+        return target.StopAsync();
+    }
+}
+```
+
+</details>
+
+## VariableMonitorExtensions
+
+命名空间 `InduLink.Runtime`。
+
+### MonitorBoolAsync · 177
+
+监控 Bool 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<bool>> MonitorBoolAsync(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L145)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<bool>`。
+
+**直接调用**　`var result = await client.MonitorBoolAsync(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample177
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<bool>> MonitorBoolAsync(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorBoolAsync(client, address, interval_ms, token);
+    }
+}
+```
+
+</details>
+
+### MonitorDoubleAsync · 178
+
+监控 Double 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<double>> MonitorDoubleAsync(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L155)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<double>`。
+
+**直接调用**　`var result = await client.MonitorDoubleAsync(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample178
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<double>> MonitorDoubleAsync(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorDoubleAsync(client, address, interval_ms, token);
+    }
+}
+```
+
+</details>
+
+### MonitorFloatAsync · 179
+
+监控 Float 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<float>> MonitorFloatAsync(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L150)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<float>`。
+
+**直接调用**　`var result = await client.MonitorFloatAsync(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample179
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<float>> MonitorFloatAsync(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorFloatAsync(client, address, interval_ms, token);
+    }
+}
+```
+
+</details>
+
+### MonitorInt16Async · 180
+
+监控 Int16 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<short>> MonitorInt16Async(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L165)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<short>`。
+
+**直接调用**　`var result = await client.MonitorInt16Async(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample180
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<short>> MonitorInt16Async(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorInt16Async(client, address, interval_ms, token);
+    }
+}
+```
+
+</details>
+
+### MonitorInt32Async · 181
+
+监控 Int32 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<int>> MonitorInt32Async(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L160)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<int>`。
+
+**直接调用**　`var result = await client.MonitorInt32Async(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample181
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<int>> MonitorInt32Async(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorInt32Async(client, address, interval_ms, token);
+    }
+}
+```
+
+</details>
+
+### MonitorUInt16Async · 182
+
+监控 UInt16 地址。interval_ms 为正整数毫秒，token 仅控制启动。
+
+`static Task<VariableMonitor<ushort>> MonitorUInt16Async(this IInduLinkClient client, string address, int interval_ms, CancellationToken token = default)` · [源码](../../InduLink.Core/VariableMonitor.cs#L170)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `client` | `InduLink.Abstractions.IInduLinkClient` | 使用的通信客户端 |
+| `address` | `string` | 协议地址，按设备点表填写 |
+| `interval_ms` | `int` | 正整数毫秒。轮询超过三个周期未更新时缓存失效，原生订阅使用其自身规则 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　等待后得到 `InduLink.Runtime.VariableMonitor<ushort>`。
+
+**直接调用**　`var result = await client.MonitorUInt16Async(address, interval_ms, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class VariableMonitorExtensionsExample182
+{
+    public static System.Threading.Tasks.Task<InduLink.Runtime.VariableMonitor<ushort>> MonitorUInt16Async(
+        InduLink.Abstractions.IInduLinkClient client,
+        string address,
+        int interval_ms,
+        System.Threading.CancellationToken token)
+    {
+        return InduLink.Runtime.VariableMonitorExtensions.MonitorUInt16Async(client, address, interval_ms, token);
     }
 }
 ```
