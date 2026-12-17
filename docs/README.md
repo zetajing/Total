@@ -1,5 +1,7 @@
 # 文档总览
 
+[TCP Server 与 Client 持续收发、重连及双窗体联调](api/tcp-messages.md)
+
 从 [十批开发手册](api/README.md) 按模块查找方法、重载、参数和代码。需要完整项目入口时看 [实战示例](api/practice.md)、[多设备 WinForms 窗体](api/winforms.md)。遇到异常先查 [症状与处理](api/troubleshooting.md)。
 
 本目录按“使用、集成、维护”组织。协议和存储不再拆成大量单页，相关内容集中在主题文档中，便于搜索、复制和更新。

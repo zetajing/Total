@@ -1,10 +1,12 @@
 # InduLink
 
+[TCP Server 与 Client 持续收发、重连及双窗体联调](docs/api/tcp-messages.md)
+
 面向工业现场的 .NET 8 通信 SDK，统一封装 PLC、工业协议、MES、网络服务和历史存储。SDK 将公共契约、运行时、传输、协议、存储拆成独立程序集；应用可以只引用需要的模块，也可以引用 `InduLink` 聚合入口。
 
 ## 获取分类 DLL 和 WinForms 示例
 
-打开 [13 个 WinForms 示例](samples/InduLink.Samples.sln)，按[接入说明](samples/README.md)选择启动项目。
+打开 [15 个 WinForms 示例](samples/InduLink.Samples.sln)，按[接入说明](samples/README.md)选择启动项目。
 只需 DLL 时，按 [DLL 导入说明](tools/DLL-README.md) 引用对应目录的 InduLink.props。
 
 在 Windows x64、PowerShell 7 和 .NET SDK 环境中，从仓库根目录执行以下命令。

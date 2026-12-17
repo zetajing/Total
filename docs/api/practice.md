@@ -1,5 +1,7 @@
 # 十批实战 · 可直接替换的 Program.cs
 
+[TCP Server 与 Client 持续收发、重连及双窗体联调](tcp-messages.md)
+
 [回到方法索引](README.md) · [按症状查错](troubleshooting.md) · [原有完整控制台程序](../protocol-console.md)
 
 每个 C# 代码块都是独立入口。按小节标出的引用模块在仓库根目录执行下面的命令。将代码块完整覆盖新项目的 Program.cs。更换示例时重新选择模块并换一个目录名，避免保留无关依赖。
@@ -315,7 +317,7 @@ return result.Exists ? 0 : 2;
 
 ## 07 界面与宿主
 
-**直接运行窗体**　打开 [13 个协议窗体所在的解决方案](../../samples/InduLink.Samples.sln)。每个示例的 Protocol.cs 定义协议参数和通信操作。查看[窗体选择表](../../samples/README.md)，或依照 [WinForms 手册](../polling.md)创建带开始、停止和关闭保护的完整窗体。
+**直接运行窗体**　打开 [15 个协议窗体所在的解决方案](../../samples/InduLink.Samples.sln)。每个示例的 Protocol.cs 定义协议参数和通信操作。查看[窗体选择表](../../samples/README.md)，或依照 [WinForms 手册](../polling.md)创建带开始、停止和关闭保护的完整窗体。
 
 **多设备诊断**　引用 `InduLink`，传入配置文件路径，例如 `-- ./Config/devices.json`。程序会启动配置里全部已启用设备，先使用[隔离的测试配置](../architecture.md#配置驱动运行)。这里每秒只取宿主快照，未增加设备读取任务。
 

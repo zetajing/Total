@@ -18,7 +18,9 @@ function Export-Example($project) {
     Copy-Item (Join-Path $modules $module) (Join-Path $target.FullName 'lib') -Recurse
     Copy-Item (Join-Path $project.DirectoryName '*.cs') $target.FullName
     if ($xml.Project.ItemGroup.Compile) {
-        Copy-Item (Join-Path $samples 'SharedWinForms/*.cs') $target.FullName
+        # 从项目声明的共享目录复制，TCP 收发示例和原有单点示例使用不同窗体。
+        $shared = Join-Path $project.DirectoryName $xml.Project.ItemGroup.Compile.Include
+        Copy-Item $shared $target.FullName
     }
 
     # 将共享源码直接放进示例，解压后无需 SDK 源码。

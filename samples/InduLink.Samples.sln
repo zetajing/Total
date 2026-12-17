@@ -29,6 +29,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SocketWinForms", "SocketWin
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebSocketWinForms", "WebSocketWinForms\WebSocketWinForms.csproj", "{4AD5EF03-A639-49D8-A5A6-C33AAA5AA4F6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TcpServerWinForms", "TcpServerWinForms\TcpServerWinForms.csproj", "{D4ADF425-CC70-481A-9402-3EDB70E5EA59}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TcpClientWinForms", "TcpClientWinForms\TcpClientWinForms.csproj", "{E534DC93-08FB-4921-9259-4052CFAEFF93}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -195,6 +199,30 @@ Global
 		{4AD5EF03-A639-49D8-A5A6-C33AAA5AA4F6}.Release|x64.Build.0 = Release|Any CPU
 		{4AD5EF03-A639-49D8-A5A6-C33AAA5AA4F6}.Release|x86.ActiveCfg = Release|Any CPU
 		{4AD5EF03-A639-49D8-A5A6-C33AAA5AA4F6}.Release|x86.Build.0 = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|x64.Build.0 = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Debug|x86.Build.0 = Debug|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|x64.ActiveCfg = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|x64.Build.0 = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|x86.ActiveCfg = Release|Any CPU
+		{D4ADF425-CC70-481A-9402-3EDB70E5EA59}.Release|x86.Build.0 = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|x64.Build.0 = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Debug|x86.Build.0 = Debug|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|x64.ActiveCfg = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|x64.Build.0 = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|x86.ActiveCfg = Release|Any CPU
+		{E534DC93-08FB-4921-9259-4052CFAEFF93}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -1,5 +1,7 @@
 # InduLink · 单协议 WinForms 示例
 
+[TCP Server 与 Client 持续收发、重连及双窗体联调](../docs/api/tcp-messages.md)
+
 Windows x64，.NET 8 Windows Desktop Runtime。解压选中的示例 ZIP，打开对应 csproj，
 或运行 bin/Release/net8.0-windows 下的 EXE。先在隔离的测试环境确认端口、地址和数据类型。
 
@@ -13,6 +15,8 @@ Windows x64，.NET 8 Windows Desktop Runtime。解压选中的示例 ZIP，打�
 | OpcUaWinForms | 完整 opc.tcp 地址与 Float NodeId，需要可信证书 |
 | MqttWinForms | 读取最新文本缓存，须有发布端。1883 明文匿名测试 |
 | RedisWinForms | 读取文本键，数据库 0，6379 明文匿名测试 |
+| TcpServerWinForms | 持续监听、多客户端列表、定向回复和广播 |
+| TcpClientWinForms | 持续接收、文本与 HEX 收发、可选重连 |
 | SocketWinForms | TCP 服务器主动发送定长帧，显示十六进制 |
 | FtpWinForms | 显式 FTPS 列目录，环境变量 FTP_USERNAME、FTP_PASSWORD |
 | HttpWinForms | HTTP(S) GET 单次查询 |
@@ -27,5 +31,5 @@ MQTT 的读取成功时间是本机访问缓存的时间，不能据此判定传
 ## 阅读顺序
 
 S7 直接看 MainForm.cs。其他示例先看 Protocol.cs 中的 ConfigureProtocol 和 RunProtocolAsync，
-再看 MainForm.cs 中负责停止和关闭窗口的事件。源码仓库共用 SharedWinForms 下的窗体文件，
+再看 MainForm.cs 中负责停止和关闭窗口的事件。源码仓库中两个 TCP 消息示例共用 SharedTcpWinForms，其他示例共用 SharedWinForms 下的窗体文件，
 独立 ZIP 已把这些文件和 lib 依赖放在各自项目中。

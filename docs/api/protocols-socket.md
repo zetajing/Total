@@ -2,12 +2,16 @@
 
 [十批手册目录](README.md) · [完整程序与调用环境](../sdk-recipes.md#socket-收发) · [异常处理](troubleshooting.md)
 
-引用 `InduLink.Protocols.Socket`。下面按声明类型列出 7 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
+引用 `InduLink.Protocols.Socket`。下面按声明类型列出 22 个公开方法和构造函数，重载分别展示。事件式端点的属性、事件、分帧和重连策略见[消息收发手册](tcp-messages.md)。
 
 先引入所在命名空间。直接调用行使用参数表里的变量和已有实例 target，泛型 T 换成对应类型。展开代码可复制到单独的 .cs 文件，按示例方法签名传入实参。示例显式传入可选参数，直接调用 SDK 时可按签名省略。
 
 - [ISocketProtocolAdapter](#isocketprotocoladapter) · 2 项
 - [SocketBridgeClient](#socketbridgeclient) · 1 项
+- [TcpMessageClient](#tcpmessageclient) · 6 项
+- [TcpMessageEndpoint](#tcpmessageendpoint) · 1 项
+- [TcpMessageServer](#tcpmessageserver) · 5 项
+- [TcpMessageSession](#tcpmessagesession) · 3 项
 - [TcpSocketServerHost](#tcpsocketserverhost) · 4 项
 
 ## ISocketProtocolAdapter
@@ -130,11 +134,539 @@ public static class SocketBridgeClientExample3
 
 </details>
 
+## TcpMessageClient
+
+命名空间 `InduLink.Protocols.Socket`。
+
+### TcpMessageClient 构造函数 · 4
+
+配置目标主机和端口。默认 UTF-8、CRLF 分帧，不自动重连。
+
+`TcpMessageClient(string host, int port, TcpMessageOptions? options = null)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L18)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `host` | `string` | 目标主机名或 IP |
+| `port` | `int` | 服务端口 |
+| `options` | `InduLink.Protocols.Socket.TcpMessageOptions` | 可选编码、分帧、超时、重连及心跳设置 |
+
+**返回**　返回新建的 `InduLink.Protocols.Socket.TcpMessageClient` 实例。
+
+声明或方法体中可见的异常包括 `ArgumentOutOfRangeException`。
+
+**直接调用**　`var result = new TcpMessageClient(host, port, options);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample4
+{
+    public static InduLink.Protocols.Socket.TcpMessageClient CreateTcpMessageClient(
+        string host,
+        int port,
+        InduLink.Protocols.Socket.TcpMessageOptions options)
+    {
+        return new InduLink.Protocols.Socket.TcpMessageClient(host, port, options);
+    }
+}
+```
+
+</details>
+
+### ConnectAsync · 5
+
+等待首次连接。初次失败直接抛出异常，成功后令牌不再控制后台任务。
+
+`Task ConnectAsync(CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L37)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　等待启动完成后再使用，避免重复启动。连接成功不等于首轮数据已有效。
+
+声明或方法体中可见的异常包括 `InvalidOperationException`。
+
+**直接调用**　`await target.ConnectAsync(token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample5
+{
+    public static System.Threading.Tasks.Task ConnectAsync(
+        InduLink.Protocols.Socket.TcpMessageClient target,
+        System.Threading.CancellationToken token)
+    {
+        return target.ConnectAsync(token);
+    }
+}
+```
+
+</details>
+
+### DisconnectAsync · 6
+
+停止接收和重连，等待清理。取消令牌只取消等待。
+
+`Task DisconnectAsync(CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L45)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.DisconnectAsync(token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample6
+{
+    public static System.Threading.Tasks.Task DisconnectAsync(
+        InduLink.Protocols.Socket.TcpMessageClient target,
+        System.Threading.CancellationToken token)
+    {
+        return target.DisconnectAsync(token);
+    }
+}
+```
+
+</details>
+
+### SendAsync · 7
+
+发送一条二进制正文，未连接时直接失败。
+
+`Task SendAsync(byte[] data, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L48)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `data` | `byte[]` | 正文原始字节，不需要附加帧头和结束符 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　超时或取消可能发生在发送之后。先核对执行结果，避免重复提交。
+
+**直接调用**　`await target.SendAsync(data, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample7
+{
+    public static System.Threading.Tasks.Task SendAsync(
+        InduLink.Protocols.Socket.TcpMessageClient target,
+        byte[] data,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendAsync(data, token);
+    }
+}
+```
+
+</details>
+
+### SendHexAsync · 8
+
+将十六进制文本转成字节后发送，允许空格分隔。
+
+`Task SendHexAsync(string hex, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L56)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `hex` | `string` | 十六进制字节串，允许空格分隔 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendHexAsync(hex, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample8
+{
+    public static System.Threading.Tasks.Task SendHexAsync(
+        InduLink.Protocols.Socket.TcpMessageClient target,
+        string hex,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendHexAsync(hex, token);
+    }
+}
+```
+
+</details>
+
+### SendTextAsync · 9
+
+按配置的编码发送一条文本正文。
+
+`Task SendTextAsync(string text, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageClient.cs#L52)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `text` | `string` | 输入文本 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendTextAsync(text, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageClientExample9
+{
+    public static System.Threading.Tasks.Task SendTextAsync(
+        InduLink.Protocols.Socket.TcpMessageClient target,
+        string text,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendTextAsync(text, token);
+    }
+}
+```
+
+</details>
+
+## TcpMessageEndpoint
+
+命名空间 `InduLink.Protocols.Socket`。
+
+### DisposeAsync · 10
+
+请求停止并等待所有会话退出，释放后不能再启动。
+
+`ValueTask DisposeAsync()` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageEndpoint.cs#L120)
+
+无需传入参数。
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.DisposeAsync();`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageEndpointExample10
+{
+    public static System.Threading.Tasks.ValueTask DisposeAsync(
+        InduLink.Protocols.Socket.TcpMessageEndpoint target)
+    {
+        return target.DisposeAsync();
+    }
+}
+```
+
+</details>
+
+## TcpMessageServer
+
+命名空间 `InduLink.Protocols.Socket`。
+
+### TcpMessageServer 构造函数 · 11
+
+监听指定本地地址。端口 0 由系统分配，启动后读取 LocalEndPoint。
+
+`TcpMessageServer(IPAddress address, int port, TcpMessageOptions? options = null)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageServer.cs#L22)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `address` | `System.Net.IPAddress` | 本机绑定的 IP 地址，回环示例用 IPAddress.Loopback |
+| `port` | `int` | 服务端口 |
+| `options` | `InduLink.Protocols.Socket.TcpMessageOptions` | 可选编码、分帧、超时、重连及心跳设置 |
+
+**返回**　返回新建的 `InduLink.Protocols.Socket.TcpMessageServer` 实例。
+
+声明或方法体中可见的异常包括 `ArgumentOutOfRangeException`。
+
+**直接调用**　`var result = new TcpMessageServer(address, port, options);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageServerExample11
+{
+    public static InduLink.Protocols.Socket.TcpMessageServer CreateTcpMessageServer(
+        System.Net.IPAddress address,
+        int port,
+        InduLink.Protocols.Socket.TcpMessageOptions options)
+    {
+        return new InduLink.Protocols.Socket.TcpMessageServer(address, port, options);
+    }
+}
+```
+
+</details>
+
+### BroadcastAsync · 12
+
+向当前会话快照广播正文。任一失败时任务失败，其他设备可能已收到，不能整批重发。
+
+`Task BroadcastAsync(byte[] data, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageServer.cs#L56)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `data` | `byte[]` | 正文原始字节，不需要附加帧头和结束符 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+声明或方法体中可见的异常包括 `InvalidOperationException`。
+
+**直接调用**　`await target.BroadcastAsync(data, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageServerExample12
+{
+    public static System.Threading.Tasks.Task BroadcastAsync(
+        InduLink.Protocols.Socket.TcpMessageServer target,
+        byte[] data,
+        System.Threading.CancellationToken token)
+    {
+        return target.BroadcastAsync(data, token);
+    }
+}
+```
+
+</details>
+
+### SendAsync · 13
+
+向指定会话发送正文，会话已断开时失败，不会转发给重连后的设备。
+
+`Task SendAsync(Guid session_id, byte[] data, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageServer.cs#L48)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `session_id` | `System.Guid` | 目标会话的 Id，重连后请重新选择 |
+| `data` | `byte[]` | 正文原始字节，不需要附加帧头和结束符 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　超时或取消可能发生在发送之后。先核对执行结果，避免重复提交。
+
+声明或方法体中可见的异常包括 `KeyNotFoundException`。
+
+**直接调用**　`await target.SendAsync(session_id, data, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageServerExample13
+{
+    public static System.Threading.Tasks.Task SendAsync(
+        InduLink.Protocols.Socket.TcpMessageServer target,
+        System.Guid session_id,
+        byte[] data,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendAsync(session_id, data, token);
+    }
+}
+```
+
+</details>
+
+### StartAsync · 14
+
+启动监听，重复启动不会创建第二个接受循环。
+
+`Task StartAsync(CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageServer.cs#L42)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　等待启动完成后再使用，避免重复启动。连接成功不等于首轮数据已有效。
+
+**直接调用**　`await target.StartAsync(token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageServerExample14
+{
+    public static System.Threading.Tasks.Task StartAsync(
+        InduLink.Protocols.Socket.TcpMessageServer target,
+        System.Threading.CancellationToken token)
+    {
+        return target.StartAsync(token);
+    }
+}
+```
+
+</details>
+
+### StopAsync · 15
+
+停止接入并等待会话结束。取消令牌只取消等待。
+
+`Task StopAsync(CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageServer.cs#L45)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　由拥有者协调关闭。先停止新增工作，避免旧回调继续更新界面。
+
+**直接调用**　`await target.StopAsync(token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageServerExample15
+{
+    public static System.Threading.Tasks.Task StopAsync(
+        InduLink.Protocols.Socket.TcpMessageServer target,
+        System.Threading.CancellationToken token)
+    {
+        return target.StopAsync(token);
+    }
+}
+```
+
+</details>
+
+## TcpMessageSession
+
+命名空间 `InduLink.Protocols.Socket`。
+
+### SendAsync · 16
+
+发送一条正文，自动分帧。写入期间失败会终止本会话，不会重发。
+
+`Task SendAsync(byte[] data, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageSession.cs#L81)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `data` | `byte[]` | 正文原始字节，不需要附加帧头和结束符 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**注意**　超时或取消可能发生在发送之后。先核对执行结果，避免重复提交。
+
+**直接调用**　`await target.SendAsync(data, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageSessionExample16
+{
+    public static System.Threading.Tasks.Task SendAsync(
+        InduLink.Protocols.Socket.TcpMessageSession target,
+        byte[] data,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendAsync(data, token);
+    }
+}
+```
+
+</details>
+
+### SendHexAsync · 17
+
+发送十六进制正文，允许空格分隔字节，例如 01 03 FF。
+
+`Task SendHexAsync(string hex, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageSession.cs#L95)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `hex` | `string` | 十六进制字节串，允许空格分隔 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendHexAsync(hex, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageSessionExample17
+{
+    public static System.Threading.Tasks.Task SendHexAsync(
+        InduLink.Protocols.Socket.TcpMessageSession target,
+        string hex,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendHexAsync(hex, token);
+    }
+}
+```
+
+</details>
+
+### SendTextAsync · 18
+
+按配置的编码发送文本，分隔符由分帧器添加。
+
+`Task SendTextAsync(string text, CancellationToken token = default)` · [源码](../../InduLink.Protocols.Socket/Socket/TcpMessageSession.cs#L89)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `text` | `string` | 输入文本 |
+| `token` | `System.Threading.CancellationToken` | 本次操作的取消令牌 |
+
+**返回**　在调用处 await，完成时没有额外返回值。
+
+**直接调用**　`await target.SendTextAsync(text, token);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class TcpMessageSessionExample18
+{
+    public static System.Threading.Tasks.Task SendTextAsync(
+        InduLink.Protocols.Socket.TcpMessageSession target,
+        string text,
+        System.Threading.CancellationToken token)
+    {
+        return target.SendTextAsync(text, token);
+    }
+}
+```
+
+</details>
+
 ## TcpSocketServerHost
 
 命名空间 `InduLink.Protocols.Socket`。
 
-### TcpSocketServerHost 构造函数 · 4
+### TcpSocketServerHost 构造函数 · 19
 
 初始化 TcpSocketServerHost 的新实例。
 
@@ -153,7 +685,7 @@ public static class SocketBridgeClientExample3
 <summary>展开可独立编译的 C# 调用示例</summary>
 
 ```csharp
-public static class TcpSocketServerHostExample4
+public static class TcpSocketServerHostExample19
 {
     public static InduLink.Protocols.Socket.TcpSocketServerHost CreateTcpSocketServerHost(
         System.Net.IPAddress address,
@@ -166,7 +698,7 @@ public static class TcpSocketServerHostExample4
 
 </details>
 
-### Dispose · 5
+### Dispose · 20
 
 释放服务器占用的资源，停止监听并关闭所有会话。
 
@@ -184,7 +716,7 @@ public static class TcpSocketServerHostExample4
 <summary>展开可独立编译的 C# 调用示例</summary>
 
 ```csharp
-public static class TcpSocketServerHostExample5
+public static class TcpSocketServerHostExample20
 {
     public static void DisposeTarget(
         InduLink.Protocols.Socket.TcpSocketServerHost target)
@@ -196,7 +728,7 @@ public static class TcpSocketServerHostExample5
 
 </details>
 
-### StartAsync · 6
+### StartAsync · 21
 
 启动 TCP 服务器，开始监听客户端连接。
 
@@ -216,7 +748,7 @@ public static class TcpSocketServerHostExample5
 <summary>展开可独立编译的 C# 调用示例</summary>
 
 ```csharp
-public static class TcpSocketServerHostExample6
+public static class TcpSocketServerHostExample21
 {
     public static System.Threading.Tasks.Task StartAsync(
         InduLink.Protocols.Socket.TcpSocketServerHost target,
@@ -229,7 +761,7 @@ public static class TcpSocketServerHostExample6
 
 </details>
 
-### StopAsync · 7
+### StopAsync · 22
 
 停止 TCP 服务器，关闭所有客户端会话并停止监听。
 
@@ -249,7 +781,7 @@ public static class TcpSocketServerHostExample6
 <summary>展开可独立编译的 C# 调用示例</summary>
 
 ```csharp
-public static class TcpSocketServerHostExample7
+public static class TcpSocketServerHostExample22
 {
     public static System.Threading.Tasks.Task StopAsync(
         InduLink.Protocols.Socket.TcpSocketServerHost target,
