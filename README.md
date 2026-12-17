@@ -1,13 +1,19 @@
 # InduLink
 
-[八批通信示例与中文手册](docs/api/device-guide/README.md) · [TCP Server 与 Client 持续收发、重连及双窗体联调](docs/api/tcp-messages.md)
-
 面向工业现场的 .NET 8 通信 SDK，统一封装 PLC、工业协议、MES、网络服务和历史存储。SDK 将公共契约、运行时、传输、协议、存储拆成独立程序集；应用可以只引用需要的模块，也可以引用 `InduLink` 聚合入口。
 
-## 获取分类 DLL 和 WinForms 示例
+## 下载与中文使用手册
 
-打开 [25 个 WinForms 示例](samples/InduLink.Samples.sln)，按[接入说明](samples/README.md)选择启动项目。
-只需 DLL 时，按 [DLL 导入说明](tools/DLL-README.md) 引用对应目录的 InduLink.props。
+| 我想做什么 | 下载或阅读 | 使用说明 |
+| --- | --- | --- |
+| 在现有项目中引用 DLL | **[下载 DLL.zip](https://github.com/zetajing/Total/raw/refs/heads/codex/upgrade-net8/artifacts/InduLink-DeviceGuide-3255701/DLL.zip)** | 解压后按[导入说明](tools/DLL-README.md)引用所需模块的 `InduLink.props`。 |
+| 运行或修改 WinForms 示例 | **[下载 WinForms.zip](https://github.com/zetajing/Total/raw/refs/heads/codex/upgrade-net8/artifacts/InduLink-DeviceGuide-3255701/WinForms.zip)** | 含 25 个独立示例包、项目源码、依赖 DLL、已编译的 EXE 和中文手册。参见[示例选择表](samples/README.md)。 |
+| 按场景学习通信开发 | **[中文使用手册](docs/api/device-guide/README.md)** | 覆盖 PLC 监控、边沿事件、原生订阅、串口、诊断、多设备、WebSocket 和 MQTT。另见 [TCP 双端联调](docs/api/tcp-messages.md)。 |
+| 查询方法和复制代码 | **[完整 API 手册](docs/api/README.md)** | 按程序集查找 741 个公开方法及构造函数的签名、参数和示例。 |
+
+**首次运行**　解压 WinForms.zip，再解压选中的示例包。在 Windows x64 上安装 .NET 8 桌面运行时，启动 `bin/Release/net8.0-windows` 下的 EXE。修改源码可打开包内的 `.csproj`，或克隆仓库后打开 [InduLink.Samples.sln](samples/InduLink.Samples.sln)。
+
+## 从源码生成发布包
 
 在 Windows x64、PowerShell 7 和 .NET SDK 环境中，从仓库根目录执行以下命令。
 每次使用新目录，防止混入旧 DLL。第二步会生成 DLL.zip、WinForms.zip 和 packages 下的独立示例包。
@@ -20,7 +26,7 @@ $release = "artifacts/InduLink-$(Get-Date -Format yyyyMMdd-HHmmss)"
 ```
 
 第三步校验 SHA-256，解压所有示例、重新编译并检查 SQL Server 本机依赖。
-发布输出仅保存在本地 artifacts 目录，源码仓库不提交生成的二进制文件。
+本地构建生成的 `artifacts` 目录默认由 Git 忽略。上方两个下载链接指向已单独提交的发布包，本地重新编译不会自动更新下载内容。
 
 ## 能做什么
 
