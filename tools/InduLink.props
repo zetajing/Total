@@ -1,0 +1,12 @@
+<Project>
+  <ItemGroup>
+    <!-- SQL Server 的 sni.dll 是本机库，只复制到程序目录，不作为 .NET 程序集引用。 -->
+    <Reference Include="$(MSBuildThisFileDirectory)*.dll" Exclude="$(MSBuildThisFileDirectory)sni.dll">
+      <Private>true</Private>
+    </Reference>
+    <Content Include="$(MSBuildThisFileDirectory)sni.dll" Condition="Exists('$(MSBuildThisFileDirectory)sni.dll')">
+      <Link>sni.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,60 @@
+<Project>
+  <!-- 只整理解决方案中的 SDK 类库，跳过示例、测试和指定 RID 的独立发布。 -->
+  <PropertyGroup Condition="'$(DesignTimeBuild)' != 'true' and '$(RuntimeIdentifier)' == ''
+      and '$(MSBuildProjectDirectory)' == '$(MSBuildThisFileDirectory)$(MSBuildProjectName)'">
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.S7'">S7</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Mc'">MC</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Modbus'">Modbus</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Ads'">ADS</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Ads.Router'">ADS.Router</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.OpcUa'">OPCUA</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Socket'">Socket</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Mqtt'">MQTT</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Protocols.Redis'">Redis</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Storage'">SqlServer</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Storage.MySql'">MySql</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Mes.Http'">MES</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.FileTransfer.Ftp'">FTP</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Web'">Web</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Gateway'">Gateway</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Runtime'">Runtime</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Core'">Core</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Transport'">Transport</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink.Abstractions'">Abstractions</_DllModule>
+    <_DllModule Condition="'$(MSBuildProjectName)' == 'InduLink'">All</_DllModule>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_DllModule)' != ''">
+    <!-- 让 SDK 将 NuGet 的直接和间接运行时依赖一起加入复制清单。 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <_DllFolder>$(MSBuildThisFileDirectory)DLL/$(_DllModule)/</_DllFolder>
+  </PropertyGroup>
+
+  <Target Name="CollectInduLinkDlls" AfterTargets="Build" Condition="'$(_DllModule)' != ''">
+    <!-- 只清理上次生成过的文件，避免误删手动放入的其他 DLL。 -->
+    <ReadLinesFromFile File="$(_DllFolder).generated.txt">
+      <Output TaskParameter="Lines" ItemName="_PreviousName" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_Dll Include="$(TargetPath)" />
+      <_Dependency Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+      <_Dll Include="@(_Dependency)" Condition="'%(_Dependency.RuntimeIdentifier)' == ''" />
+      <!-- 串口和 SQL 驱动必须用 Windows 实现覆盖同名通用库，保留 x64 本机依赖。 -->
+      <_WindowsDll Include="@(_Dependency)" Condition="'%(_Dependency.RuntimeIdentifier)' == 'win'" />
+      <_X64Dll Include="@(_Dependency)" Condition="'%(_Dependency.RuntimeIdentifier)' == 'win-x64'" />
+      <_Dll Remove="@(_WindowsDll)" MatchOnMetadata="Filename" />
+      <_Dll Include="@(_WindowsDll)" />
+      <_Dll Remove="@(_X64Dll)" MatchOnMetadata="Filename" />
+      <_Dll Include="@(_X64Dll)" />
+      <_OldDll Include="@(_PreviousName->'$(_DllFolder)%(Filename).dll')" />
+      <_OldDll Remove="@(_Dll)" MatchOnMetadata="Filename" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_Dll)" DestinationFolder="$(_DllFolder)" SkipUnchangedFiles="true" />
+    <Delete Files="@(_OldDll)" />
+    <WriteLinesToFile File="$(_DllFolder).generated.txt" Lines="@(_Dll->'%(Filename).dll')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)tools/InduLink.props" DestinationFolder="$(_DllFolder)"
+          SkipUnchangedFiles="true" />
+    <Message Importance="High" Text="InduLink DLL → $(_DllFolder)" />
+  </Target>
+</Project>
