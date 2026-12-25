@@ -27,5 +27,9 @@
       <DependentUpon>MainForm.cs</DependentUpon>
       <SubType>Designer</SubType>
     </EmbeddedResource>
+    <!-- MainForm.Plc.cs 是 MainForm 的 partial 类，其同名空资源会与 MainForm.resx 生成同名资源；保留文件但不嵌入。 -->
+    <EmbeddedResource Update="MainForm.Plc.resx">
+      <GenerateResource>false</GenerateResource>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>
