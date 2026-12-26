@@ -44,7 +44,7 @@ namespace InduLink.Simulation
             {
                 _listenCancellation?.Cancel();
                 await _listenTask.ConfigureAwait(false);
-                if (_listenCancellation != null) await DrainConnectionsAsync().ConfigureAwait(false);
+                if (_listenCancellation != null) await SimulatorConnections.DrainAsync(_listener).ConfigureAwait(false);
             }
             finally
             {
@@ -59,28 +59,6 @@ namespace InduLink.Simulation
                     Faults.Clear();
                 }
             }
-        }
-
-        private async Task DrainConnectionsAsync()
-        {
-            // Windows 上已完成握手的连接可能还排在 Accept 队列中。只接收并关闭，不再处理请求。
-            // 等待一个短暂的空闲窗口，同时限制持续接入时的总等待时间。
-            const int QUIET_MS = 5;
-            const int MAX_DRAIN_MS = 50;
-            using var deadline = new CancellationTokenSource(MAX_DRAIN_MS);
-            try
-            {
-                while (!deadline.IsCancellationRequested)
-                {
-                    if (!_listener.Pending())
-                    {
-                        await Task.Delay(QUIET_MS, deadline.Token).ConfigureAwait(false);
-                        if (!_listener.Pending()) return;
-                    }
-                    using var client = await _listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { return; }
         }
 
         private async Task ListenAsync(IModbusSlave slave, CancellationToken token)

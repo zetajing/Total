@@ -201,6 +201,35 @@ Console.ReadLine();
 
 `ReadValues()` 返回点位当前快照；`StopAsync()` 允许再次启动，`DisposeAsync()` 释放服务后禁止重新启动。端口冲突、非法初值、重叠地址或非法变化方式不会被报告为启动成功。
 
+## 本机稳定性与异常压力测试
+
+以下命令在 Windows 仓库根目录执行。测试自行分配回环端口，使用独立的模拟 DB1、寄存器和 OPC UA 临时证书目录，无需现场 PLC。先生成本项目的 x86 子进程。
+
+```powershell
+dotnet publish InduLinkDemo.Snap7Server -c Release -r win-x86 --self-contained true -o artifacts/snap7
+$env:INDULINK_TEST_SNAP7_SERVER = "$PWD/artifacts/snap7/InduLinkDemo.Snap7Server.exe"
+```
+
+持续测试需要显式选择方法。每个协议建立两条独立连接，分别写入正数和负数并立即检查读回值及数据质量。每个循环结束后等待 10 ms。运行时间支持 1～1440 分钟，默认为 30 分钟。
+
+```powershell
+$env:INDULINK_SOAK_MINUTES = "30"
+$env:INDULINK_SOAK_RECONNECT = "0"
+dotnet test InduLink.Tests -c Release --filter "FullyQualifiedName=InduLink.Tests.SimulatorSoakTests.RunThreeProtocolSoak" --logger "console;verbosity=normal"
+```
+
+将 `INDULINK_SOAK_RECONNECT` 设为 `1` 后重新执行可加入 0～5 ms 随机延迟，每个客户端每 2000 次在写入确认后主动断开，重新连接并读回。不会因超时自动重发写入。每 30 秒输出一次累计成功的写读对数（依次为 S7、Modbus TCP、OPC UA 各两列），以及测试进程的私有字节数、托管堆估算字节数、句柄与线程数量。Snap7 子进程的资源需要单独观察。建议保留原始日志，对照预热后和结束前的数据，关注持续增长和读写停滞。
+
+异常测试可按场景分别调整轮数（1～500）。断线测试每轮使用 16 个 TCP 连接，其中一个只发送首字节，另 15 个在服务关闭时接入。并发读测试每轮由六个客户端竞争一次故障，随后校验下一批结果。OPC UA 延迟测试在 60 秒延迟期间关闭服务，交替验证恢复和重启后的数据。
+
+```powershell
+$env:INDULINK_PRESSURE_ROUNDS = "100"
+dotnet test InduLink.Tests -c Release --filter "FullyQualifiedName~RepeatedDisconnectCloses|FullyQualifiedName~SingleFaultIsConsumedOnceAcrossClients"
+$env:INDULINK_PRESSURE_ROUNDS = "10"
+dotnet test InduLink.Tests -c Release --filter "FullyQualifiedName~OpcUaShutdownInterruptsDelayedReads"
+Remove-Item Env:INDULINK_PRESSURE_ROUNDS, Env:INDULINK_SOAK_MINUTES, Env:INDULINK_SOAK_RECONNECT, Env:INDULINK_TEST_SNAP7_SERVER
+```
+
 ## 自动化回归
 
 ```powershell

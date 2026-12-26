@@ -134,10 +134,14 @@ namespace InduLink.Simulation
         {
             if (_stop == null) return;
             _stop.Cancel();
-            _listener.Stop();
-            try { await _sessions.ConfigureAwait(false); }
+            try
+            {
+                await _sessions.ConfigureAwait(false);
+                await SimulatorConnections.DrainAsync(_listener).ConfigureAwait(false);
+            }
             finally
             {
+                _listener.Stop();
                 _stop.Dispose();
                 _stop = null;
             }
@@ -179,7 +183,7 @@ namespace InduLink.Simulation
                 {
                     var client = await _listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                     sessions.RemoveAll(task => task.IsCompletedSuccessfully);
-                    if (sessions.Count >= MAX_SESSIONS || !IsRunning) client.Dispose();
+                    if (token.IsCancellationRequested || sessions.Count >= MAX_SESSIONS || !IsRunning) client.Dispose();
                     else sessions.Add(ServeAsync(client, token));
                 }
             }
