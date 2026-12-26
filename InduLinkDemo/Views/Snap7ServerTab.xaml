@@ -1,9 +1,11 @@
 <UserControl x:Class="InduLinkDemo.Views.Snap7ServerTab"
+             xmlns:views="clr-namespace:InduLinkDemo.Views"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid Margin="6">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -34,7 +36,7 @@
                     <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="监听地址" />
                     <TextBox x:Name="Snap7ServerAddressTextBox" Grid.Row="0" Grid.Column="1" Margin="0,6,0,6" Text="0.0.0.0" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="端口（S7 默认）" />
-                    <TextBox x:Name="Snap7ServerPortTextBox" Grid.Row="1" Grid.Column="1" Margin="0,6,0,6" IsReadOnly="True" Text="102" />
+                    <TextBox x:Name="Snap7ServerPortTextBox" Grid.Row="1" Grid.Column="1" Margin="0,6,0,6" Text="102" />
                     <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="DB1.DBD8 REAL" />
                     <TextBox x:Name="Snap7ServerFloatTextBox" Grid.Row="2" Grid.Column="1" Margin="0,6,0,6" Text="10.0" />
                     <TextBlock Grid.Row="3" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="DB1.DBX0.0 BOOL" />
@@ -53,8 +55,22 @@
                         <TextBlock x:Name="Snap7ServerStatusTextBlock" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="#64748B" Text="未启动" />
                     </StackPanel>
                     <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#5B6F82"
-                               Text="启动后，S7demo 连接 127.0.0.1，机架 0、槽位 1；快捷点位加上方列表中的点位都会写入 DB1。" />
+                               Text="本机测试建议监听 127.0.0.1。若 102 被占用，可将本页和 S7 客户端端口均改为 1102。机架 0、槽位 1。" />
                 </Grid>
+            </GroupBox>
+            <GroupBox x:Name="FaultGroup" Header="故障模拟" Grid.Row="2" Margin="0,8,0,0" IsEnabled="False">
+                <StackPanel Margin="8">
+                    <WrapPanel>
+                        <Button x:Name="OfflineButton" Content="模拟断线" Click="Offline_Click" />
+                        <Button Content="立即重启" Click="Restart_Click" Margin="6,0,12,0"/>
+                        <TextBlock Text="周期重启 (秒，0 关闭)" VerticalAlignment="Center"/>
+                        <TextBox x:Name="PeriodBox" Text="0" Width="78" Margin="6,0,12,0"/>
+                        <Button Content="应用设置" Click="Apply_Click" Style="{StaticResource PrimaryButtonStyle}"/>
+                        <Button Content="清除故障" Click="Clear_Click" Margin="6,0,0,0"/>
+                    </WrapPanel>
+                    <views:RequestFaultPanel x:Name="S7Faults"/>
+                    <TextBlock x:Name="FaultStatus" Foreground="#854D0E" Margin="0,6,0,0" TextWrapping="Wrap" />
+                </StackPanel>
             </GroupBox>
         </Grid>
     </ScrollViewer>

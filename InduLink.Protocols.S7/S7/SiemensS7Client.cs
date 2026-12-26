@@ -13,6 +13,8 @@ namespace InduLink.Protocols.S7
 
         public string DeviceId { get; set; }
         public string Host { get; set; }
+        /// <summary>S7 TCP 端口，默认 102。本机模拟器端口冲突时可指定其他端口。</summary>
+        public int Port { get; set; } = 102;
         public short Rack { get; set; }
         public short Slot { get; set; } = 1;
         public CpuType CpuType { get; set; } = CpuType.S71200;
@@ -94,6 +96,8 @@ namespace InduLink.Protocols.S7
                 throw new ArgumentException("Device ID is required.", nameof(options));
             if (string.IsNullOrWhiteSpace(options.Host))
                 throw new ArgumentException("S7 host is required.", nameof(options));
+            if (options.Port is < 1 or > 65535)
+                throw new ArgumentOutOfRangeException(nameof(options.Port), "S7 端口应在 1～65535 之间。");
             if (options.Rack < 0)
                 throw new ArgumentOutOfRangeException(nameof(options), "Rack cannot be negative.");
             if (options.Slot < 0)

@@ -125,6 +125,7 @@ namespace InduLinkDemo.Views
         {
             _vm.DeviceId = S7DeviceIdTextBox.Text;
             _vm.Host = S7HostTextBox.Text;
+            _vm.TcpPort = S7PortTextBox.Text;
             _vm.PortOrRack = S7RackTextBox.Text;
             _vm.SlotOrLength = S7SlotTextBox.Text;
 

@@ -92,6 +92,7 @@ namespace InduLinkDemo.Views
                     if (address.Length > 0) settings.Add($"读故障 {address}");
                 }
 
+                if (_opcUa) OpcFaults.Apply();
                 _hasRequestRules = settings.Count > 0;
                 _restartTimer.Stop();
                 _restartSeconds = seconds;
@@ -101,7 +102,7 @@ namespace InduLinkDemo.Views
                     _restartTimer.Interval = TimeSpan.FromSeconds(seconds);
                     if (!_simulator.IsOffline) _restartTimer.Start();
                 }
-                ActiveSettingsText.Text = settings.Count == 0 ? "未启用持续故障" : "已应用 · " + string.Join(" · ", settings);
+                ActiveSettingsText.Text = _opcUa ? "" : string.Join(" · ", settings);
                 _lastUiError = null;
                 RefreshValues();
             }
@@ -131,6 +132,7 @@ namespace InduLinkDemo.Views
             RestartSecondsBox.Text = DelayBox.Text = JitterBox.Text = TimeoutBox.Text = ErrorBox.Text = "0";
             BadAddressBox.Clear();
             if (_simulator is ModbusTcpSimulator modbus) modbus.Faults.Clear();
+            if (_opcUa) OpcFaults.Clear();
             ActiveSettingsText.Text = "未启用持续故障";
             _lastUiError = null;
         }
@@ -172,6 +174,7 @@ namespace InduLinkDemo.Views
         private void RefreshFaultStatus()
         {
             var summary = new List<string>();
+            if (_opcUa && OpcFaults.GetSummary().Length > 0) summary.Add(OpcFaults.GetSummary());
             if (_simulator.IsOffline) summary.Add("已断线");
             if (_restartSeconds > 0) summary.Add(_simulator.IsOffline ? "周期重启暂停" : $"每 {_restartSeconds} 秒重启");
             if (_hasRequestRules) summary.Add("持续故障已启用");

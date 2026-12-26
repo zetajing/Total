@@ -1,5 +1,7 @@
 using System;
-using System.Diagnostics;
+using System.Threading;
+using System.Windows.Threading;
+using InduLink.Simulation;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -15,11 +17,19 @@ namespace InduLinkDemo.Views
     public partial class Snap7ServerTab : UserControl
     {
         private DemoAppContext _ctx;
-        private Process _snap7ServerProcess;
+        private Snap7Simulator _server;
+        private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
+        private readonly DispatcherTimer _restart = new DispatcherTimer();
+        private readonly DispatcherTimer _refresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        private int _period;
+        private int _restarts;
 
         public Snap7ServerTab()
         {
             InitializeComponent();
+            _restart.Tick += Restart_Click;
+            _refresh.Tick += (_, _) => UpdateSnap7ServerStatus();
+            S7Faults.StateChanged += (_, _) => UpdateSnap7ServerStatus();
         }
 
         public void Initialize(DemoAppContext ctx)
@@ -30,100 +40,64 @@ namespace InduLinkDemo.Views
 
         public async Task ResetSnap7ServerAsync()
         {
-            var process = _snap7ServerProcess;
-            _snap7ServerProcess = null;
-            if (process != null)
+            await _gate.WaitAsync();
+            try { await StopServerAsync(); }
+            finally
             {
-                process.Exited -= Snap7ServerProcess_Exited;
-                try
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                        await Task.Run(() => process.WaitForExit(2000));
-                    }
-                }
-                catch { }
-                finally { process.Dispose(); }
+                _gate.Release();
+                UpdateSnap7ServerStatus();
             }
-            UpdateSnap7ServerStatus();
+        }
+
+        private async Task StopServerAsync()
+        {
+            _restart.Stop();
+            _refresh.Stop();
+            _period = _restarts = 0;
+            PeriodBox.Text = "0";
+            var server = _server;
+            _server = null;
+            if (server != null) await server.DisposeAsync();
         }
 
         private async void StartSnap7ServerButton_Click(object sender, RoutedEventArgs e)
         {
+            try { await StartServerAsync(FindSnap7ServerExecutable()); }
+            catch (Exception error) { ReportError(error); }
+        }
+
+        internal async Task StartServerAsync(string executable)
+        {
+            if (!_gate.Wait(0)) return;
+            IsEnabled = false;
             try
             {
-                await ResetSnap7ServerAsync();
+                var address = ParseHelper.RequireText(Snap7ServerAddressTextBox.Text, "监听地址");
+                int port = ParseHelper.ParseIntValue(Snap7ServerPortTextBox.Text, "端口");
+                if (!float.TryParse(Snap7ServerFloatTextBox.Text, NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out float initial) || !float.IsFinite(initial))
+                    throw new FormatException("REAL 初值必须是有限数字。");
 
-                var executable = FindSnap7ServerExecutable();
-                var address = ParseHelper.RequireText(Snap7ServerAddressTextBox.Text, "Snap7Server 监听地址");
-                var port = ParseHelper.ParseIntValue(Snap7ServerPortTextBox.Text, "Snap7Server 端口");
-                if (port < 1 || port > 65535)
-                    throw new ArgumentOutOfRangeException("port", "Snap7Server 端口必须在 1 到 65535 之间。");
-
-                if (!float.TryParse(
-                    Snap7ServerFloatTextBox.Text,
-                    NumberStyles.Float,
-                    CultureInfo.InvariantCulture,
-                    out var floatValue))
-                {
-                    throw new FormatException("Snap7Server REAL 值必须是数字。");
-                }
-
-                var pointSpecs = ParseSnap7ServerPointSpecs(Snap7ServerPointsTextBox.Text);
-                var arguments = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "--address {0} --port {1} --float {2} --bool {3}",
-                    QuoteProcessArgument(address),
-                    port,
-                    floatValue.ToString("R", CultureInfo.InvariantCulture),
-                    Snap7ServerBoolCheckBox.IsChecked == true ? "true" : "false");
-                arguments = string.Join(
-                    " ",
-                    new[] { arguments }.Concat(
-                        pointSpecs.Select(point => "--point " + QuoteProcessArgument(point))));
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = executable,
-                        Arguments = arguments,
-                        WorkingDirectory = Path.GetDirectoryName(executable),
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardError = true,
-                    },
-                    EnableRaisingEvents = true,
-                };
-                process.Exited += Snap7ServerProcess_Exited;
-                if (!process.Start())
-                    throw new InvalidOperationException("Snap7Server 进程未能启动。");
-
-                _snap7ServerProcess = process;
-                await Task.Delay(300);
-                if (process.HasExited)
-                {
-                    var error = process.StandardError.ReadToEnd();
-                    _snap7ServerProcess = null;
-                    process.Dispose();
-                    throw new InvalidOperationException(
-                        string.IsNullOrWhiteSpace(error) ? "Snap7Server 进程已退出。" : error.Trim());
-                }
-
-                UpdateSnap7ServerStatus();
+                var points = ParseSnap7ServerPointSpecs(Snap7ServerPointsTextBox.Text);
+                await StopServerAsync();
+                _server = new Snap7Simulator(executable, address, port, initial,
+                    Snap7ServerBoolCheckBox.IsChecked == true, points);
+                await _server.StartAsync();
+                S7Faults.Attach(_server);
+                _refresh.Start();
                 SetHeaderStatus("Snap7Server 已启动", Brushes.LightGreen);
-                LogInfo(string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Snap7Server 已在 {0}:{1} 启动，初始点位 {2} 个。",
-                    address,
-                    port,
-                    pointSpecs.Length + 2));
+                LogInfo($"Snap7Server 已启动 {address}:{port}，初始点位 {points.Length + 2} 个。");
             }
-            catch (Exception ex)
+            catch
             {
+                await StopServerAsync();
+                throw;
+            }
+            finally
+            {
+                IsEnabled = true;
+                _gate.Release();
                 UpdateSnap7ServerStatus();
-                if (_ctx != null)
-                    _ctx.HandleError("Snap7Server 启动失败。", ex, true);
             }
         }
 
@@ -135,33 +109,97 @@ namespace InduLinkDemo.Views
                 SetHeaderStatus("Snap7Server 已停止", Brushes.Khaki);
                 LogInfo("Snap7Server 已停止。");
             }
-            catch (Exception ex)
+            catch (Exception error) { ReportError(error); }
+        }
+
+        private async void Offline_Click(object sender, RoutedEventArgs args)
+        {
+            await ChangeConnectionAsync(false);
+        }
+
+        private async void Restart_Click(object sender, EventArgs args)
+        {
+            await ChangeConnectionAsync(true);
+        }
+
+        private async Task ChangeConnectionAsync(bool restart)
+        {
+            if (_server == null || !_gate.Wait(0)) return;
+            IsEnabled = false;
+            _restart.Stop();
+            try
             {
-                if (_ctx != null)
-                    _ctx.HandleError("Snap7Server 停止失败。", ex, false);
+                if (restart)
+                {
+                    await _server.RestartAsync();
+                    _restarts++;
+                }
+                else if (_server.IsOffline) await _server.RestoreConnectionAsync();
+                else await _server.SimulateDisconnectAsync();
+                if (!_server.IsOffline && _period > 0) _restart.Start();
+            }
+            catch (Exception error) { ReportError(error); }
+            finally
+            {
+                IsEnabled = true;
+                _gate.Release();
+                UpdateSnap7ServerStatus();
             }
         }
 
-        private void Snap7ServerProcess_Exited(object sender, EventArgs e)
+        private void Apply_Click(object sender, RoutedEventArgs args)
         {
-            var process = sender as Process;
-            Dispatcher.BeginInvoke(new Action(() =>
+            try
             {
-                if (ReferenceEquals(_snap7ServerProcess, process))
+                if (!int.TryParse(PeriodBox.Text, out int seconds) || seconds is < 0 or 1 or > 86400)
+                    throw new FormatException("重启间隔请输入 2～86400 秒，0 表示关闭。");
+                S7Faults.Apply();
+                _period = seconds;
+                _restart.Stop();
+                if (_period > 0)
                 {
-                    _snap7ServerProcess = null;
-                    UpdateSnap7ServerStatus();
-                    SetHeaderStatus("Snap7Server 已退出", Brushes.Khaki);
+                    _restart.Interval = TimeSpan.FromSeconds(seconds);
+                    if (!_server.IsOffline) _restart.Start();
                 }
-            }));
+                UpdateSnap7ServerStatus();
+            }
+            catch (Exception error) { ReportError(error); }
+        }
+
+        private async void Clear_Click(object sender, RoutedEventArgs args)
+        {
+            _restart.Stop();
+            _period = _restarts = 0;
+            PeriodBox.Text = "0";
+            S7Faults.Clear();
+            if (_server.IsOffline) await ChangeConnectionAsync(false);
+            UpdateSnap7ServerStatus();
+        }
+
+        private void ReportError(Exception error)
+        {
+            _ctx?.HandleError("Snap7Server 操作失败。", error, true);
+            if (_ctx == null) FaultStatus.Text = error.Message;
         }
 
         private void UpdateSnap7ServerStatus()
         {
-            var running = _snap7ServerProcess != null;
-            try { running = running && !_snap7ServerProcess.HasExited; } catch { running = false; }
+            bool running = _server?.IsRunning == true;
+            bool offline = running && _server.IsOffline;
+            FaultGroup.IsEnabled = running;
+            OfflineButton.Content = offline ? "恢复连接" : "模拟断线";
             Snap7ServerStatusTextBlock.Text = running ? "运行中" : "未启动";
-            Snap7ServerStatusTextBlock.Foreground = running ? Brushes.ForestGreen : Brushes.SlateGray;
+            if (offline) Snap7ServerStatusTextBlock.Text = "模拟断线中";
+            Snap7ServerStatusTextBlock.Foreground = running && !offline ? Brushes.ForestGreen : Brushes.SlateGray;
+            if (!running)
+            {
+                _restart.Stop();
+                _refresh.Stop();
+                FaultStatus.Text = "启动服务后可用";
+                return;
+            }
+            var period = _period > 0 ? $"周期 {_period} 秒 · " : "";
+            FaultStatus.Text = $"{period}已重启 {_restarts} 次    {S7Faults.GetSummary()}    {_server.LastError}";
         }
 
         private static string FindSnap7ServerExecutable()
@@ -185,11 +223,6 @@ namespace InduLinkDemo.Views
                     fileName);
             }
             return executable;
-        }
-
-        private static string QuoteProcessArgument(string value)
-        {
-            return "\"" + (value ?? string.Empty).Replace("\"", "\\\"") + "\"";
         }
 
         private static string[] ParseSnap7ServerPointSpecs(string text)

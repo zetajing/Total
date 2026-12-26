@@ -16,7 +16,23 @@ Demo 的 **调试与维护 → 虚拟 PLC** 提供三个页签：已有的 Sieme
 
 ## 故障模拟
 
-进入 **调试与维护 → 虚拟 PLC**，启动 Modbus TCP 或 OPC UA 服务，展开 **故障模拟**。所有故障默认关闭，按模拟器实例隔离。导出 JSON 不包含故障设置，停止服务再启动时清空设置和计数。此处的操作只作用于模拟服务。S7 仍使用独立的 Snap7 Server。
+进入 **调试与维护 → 虚拟 PLC**，启动 Siemens S7、Modbus TCP 或 OPC UA 服务，使用 **故障模拟**。所有故障默认关闭，按模拟器实例隔离。导出 JSON 不包含故障设置，停止服务再启动时清空设置和计数。S7 的本机进程及端口配置见 [Snap7 Server](snap7-server.md)。
+
+### S7 与 OPC UA 请求故障
+
+点击“应用设置”启用固定延迟与随机增加（各 0～60000 ms）、超时和设备异常概率（合计不超过 100%）。概率命中时不执行请求。单次读故障优先于概率，后台轮询也可能消耗一次故障。清除故障可停止周期重启并恢复监听。
+
+| 操作 | S7 | OPC UA |
+| --- | --- | --- |
+| 超时 | 不回包 | 返回服务错误 BadTimeout，需测试实际等待时可将延迟设为大于客户端超时 |
+| 断开连接 | 关闭请求连接 | 关闭发起读取的会话 |
+| 结果不完整 | S7 数据区少一个字节 | 读结果少一项 |
+| 数据异常 | 翻转首个数据字节的最低位 | 改变第一个匹配变量的返回值，原始内存保持不变 |
+| 设备故障 | 返回资源异常 | 返回 BadDeviceFailure |
+| 指定读取故障 | 填 DB1 字节偏移，影响覆盖该字节的整个请求 | 填点位表中的完整地址，例如 ns=2;s=Demo/Temperature，仅该项返回 BadNoCommunication |
+| 写后无成功确认 | DB1 已写入，丢弃响应 | 节点已写入，返回 BadTimeout，仍有协议响应 |
+
+OPC UA 只处理模拟节点的 Value 读写，浏览、建连及订阅采样不消耗单次故障。S7 只处理标准读写变量请求。两种服务均可用 `Faults.Configure(delayMs: 50, jitterMs: 10)`、`Faults.SetNextReadFault(SimulationReadFault.Timeout)` 和 `Faults.DropNextWriteReply()`。使用 SDK 清除时调用 `Faults.Clear()`，另用 `SetBadReadByte(null)` 或 `SetBadReadNode(null)` 关闭指定位置故障。
 
 ### 断线、恢复与重启
 

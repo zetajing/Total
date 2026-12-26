@@ -47,6 +47,7 @@ namespace InduLinkDemo.Views
             _refreshTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => RefreshValues(), Dispatcher);
             _refreshTimer.Stop();
             _restartTimer.Tick += RestartButton_Click;
+            OpcFaults.StateChanged += (_, _) => RefreshFaultStatus();
             Loaded += (_, _) => { if (_simulator?.IsRunning == true) _refreshTimer.Start(); };
             Unloaded += (_, _) => _refreshTimer.Stop();
             ConfigureProtocol(false);
@@ -68,6 +69,7 @@ namespace InduLinkDemo.Views
             ModbusSettingsPanel.Visibility = opcUa ? Visibility.Collapsed : Visibility.Visible;
             ModbusFaultPanel.Visibility = ModbusSettingsPanel.Visibility;
             OpcUaSettingsPanel.Visibility = opcUa ? Visibility.Visible : Visibility.Collapsed;
+            OpcFaults.Visibility = OpcUaSettingsPanel.Visibility;
             CertificatePanel.Visibility = opcUa ? Visibility.Visible : Visibility.Collapsed;
             CertificateDirectoryTextBox.Text = OpcUaSimulator.DefaultCertificateStoreDirectory;
             TypeColumn.ItemsSource = new[] { DataType.Bool, DataType.Int16, DataType.UInt16, DataType.Int32, DataType.UInt32, DataType.Float, DataType.Double }
@@ -119,6 +121,7 @@ namespace InduLinkDemo.Views
                     startup.CancelAfter(TimeSpan.FromSeconds(15));
                     await service.StartAsync(startup.Token);
                     _simulator = service;
+                    if (service is OpcUaSimulator opc) OpcFaults.Attach(opc);
                     ResetFaultSettings();
                 }
                 catch { await service.DisposeAsync(); throw; }

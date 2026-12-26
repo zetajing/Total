@@ -14,7 +14,7 @@ using DataType = InduLink.Abstractions.DataType;
 namespace InduLink.Simulation
 {
     /// <summary>Browsable OPC UA variables supporting actual client reads, writes and monitored items.</summary>
-    public sealed class OpcUaSimulator : ProtocolSimulator
+    public sealed partial class OpcUaSimulator : ProtocolSimulator
     {
         private const string NamespaceUri = "urn:indulink:simulator:points";
         private readonly string _endpoint;
@@ -55,6 +55,17 @@ namespace InduLink.Simulation
         }
 
         public override string Endpoint => _endpoint;
+        /// <summary>仅作用于已配置模拟点位的 Value 读写，不干扰连接、浏览和订阅采样。</summary>
+        public SimulationRequestFaults Faults { get; } = new SimulationRequestFaults();
+        private volatile NodeId _badReadNode;
+
+        /// <summary>仅让指定模拟变量读取返回坏质量，传空字符串关闭。</summary>
+        public void SetBadReadNode(string address)
+        {
+            if (string.IsNullOrWhiteSpace(address)) _badReadNode = null;
+            else if (_nodeIds.TryGetValue(address, out var node)) _badReadNode = node;
+            else throw new ArgumentException("请输入模拟点位表中已有的地址。", nameof(address));
+        }
         public static string DefaultCertificateStoreDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InduLink", "simulation", "opcua", "pki");
         public string CertificateStoreDirectory => _pkiDirectory;
         public string GetNodeId(string address) => _nodeIds[address].ToString();
@@ -104,7 +115,13 @@ namespace InduLink.Simulation
 
         protected override async Task StopTransportAsync()
         {
+            if (!IsRunning)
+            {
+                Faults.Clear();
+                _badReadNode = null;
+            }
             if (_server == null) return;
+            _server.CancelDelays();
             try { await _server.StopAsync(CancellationToken.None).ConfigureAwait(false); }
             finally
             {
@@ -140,7 +157,7 @@ namespace InduLink.Simulation
             }
         }
 
-        private sealed class SimulatorServer : StandardServer
+        private sealed partial class SimulatorServer : StandardServer
         {
             private readonly OpcUaSimulator _owner;
             public SimulatorServer(OpcUaSimulator owner) { _owner = owner; }

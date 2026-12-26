@@ -22,14 +22,16 @@ namespace InduLink.Tests
             var executable = Environment.GetEnvironmentVariable("INDULINK_TEST_SNAP7_SERVER");
             if (string.IsNullOrEmpty(executable)) Assert.Ignore("Set INDULINK_TEST_SNAP7_SERVER to a self-contained Snap7Server executable.");
             Assert.That(File.Exists(executable), Is.True, "The configured sidecar must exist.");
-            var listener = new TcpListener(IPAddress.Loopback, 102);
-            listener.Start(); // Fail rather than connect to an existing service or PLC.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            // 使用独立的测试端口，避免连接到本机已运行的西门子服务。
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             Process server = null;
-            using var client = new SiemensS7Client(new SiemensS7ClientOptions { DeviceId = "snap7", Host = "127.0.0.1", AutoReconnect = false, ConnectTimeoutMilliseconds = 2000, OperationTimeoutMilliseconds = 2000 });
+            using var client = new SiemensS7Client(new SiemensS7ClientOptions { DeviceId = "snap7", Port = port, Host = "127.0.0.1", AutoReconnect = false, ConnectTimeoutMilliseconds = 2000, OperationTimeoutMilliseconds = 2000 });
             try
             {
-                server = await StartAsync(executable);
+                server = await StartAsync(executable, port);
                 await client.ConnectAsync(CancellationToken.None);
                 Assert.That(await client.ReadBoolAsync("DB1.DBX0.0"), Is.True);
                 Assert.That(await client.ReadFloatAsync("DB1.DBD8"), Is.EqualTo(12.5f));
@@ -42,7 +44,7 @@ namespace InduLink.Tests
                 server.Dispose();
                 var failed = await client.ReadAsync(new ReadRequest("snap7", "DB1.DBW2", DataType.Int16), CancellationToken.None);
                 Assert.That(failed.Quality, Is.EqualTo(QualityStatus.Bad));
-                server = await StartAsync(executable);
+                server = await StartAsync(executable, port);
                 await client.ConnectAsync(CancellationToken.None);
                 Assert.That(await client.ReadFloatAsync("DB1.DBD8"), Is.EqualTo(12.5f));
             }
@@ -52,9 +54,9 @@ namespace InduLink.Tests
             }
         }
 
-        private static async Task<Process> StartAsync(string executable)
+        private static async Task<Process> StartAsync(string executable, int port)
         {
-            var process = Process.Start(new ProcessStartInfo(executable, "--address 127.0.0.1 --port 102 --float 12.5 --bool true")
+            var process = Process.Start(new ProcessStartInfo(executable, $"--address 127.0.0.1 --port {port} --float 12.5 --bool true")
             { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
             try
             {

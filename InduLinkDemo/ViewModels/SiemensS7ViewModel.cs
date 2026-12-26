@@ -45,6 +45,7 @@ namespace InduLinkDemo.ViewModels
         }
 
         public SiemensS7ViewModel(DemoAppContext ctx) : base(ctx) { }
+        public string TcpPort { get; set; } = "102";
 
         protected override string ProtocolTag => "S7";
         protected override ProtocolKind ProtocolKind => ProtocolKind.SiemensS7;
@@ -55,6 +56,7 @@ namespace InduLinkDemo.ViewModels
                 {
                     DeviceId = ParseHelper.RequireText(DeviceId, "S7 设备 ID"),
                     Host = ParseHelper.RequireText(Host, "S7 主机"),
+                    Port = ParseHelper.ParseIntValue(TcpPort, "S7 TCP 端口"),
                     Rack = ParseHelper.ParseShortValue(PortOrRack, "S7 机架"),
                     Slot = ParseHelper.ParseShortValue(SlotOrLength, "S7 槽位"),
                     CpuType = SelectedCpuType,

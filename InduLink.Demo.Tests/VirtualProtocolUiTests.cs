@@ -52,6 +52,12 @@ namespace InduLink.Tests
                         ((Button)control.FindName("ApplyValueButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         if (opcUa)
                         {
+                            ((Expander)control.FindName("FaultExpander")).IsExpanded = true;
+                            var panel = (RequestFaultPanel)control.FindName("OpcFaults");
+                            ((Button)panel.FindName("TimeoutButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            Assert.That(panel.GetSummary(), Does.Contain("超时"));
+                            ClickButton(control, "ClearFaultsButton");
+                            Assert.IsEmpty(panel.GetSummary());
                             using var client = new OpcUaClient(new OpcUaClientOptions { DeviceId = "ui", EndpointUrl = "opc.tcp://localhost:" + port + "/UiTest", UseSecurity = false });
                             await client.ConnectAsync();
                             Assert.That(await client.ReadBoolAsync("ns=2;s=Demo/Running"), Is.False);
@@ -82,6 +88,38 @@ namespace InduLink.Tests
                 // Instantiate the unified navigation, including the retained S7 page.
                 var navigation = new VirtualPlcTab();
                 await navigation.ResetAsync();
+            });
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
+        public void Snap7PageSupportsOfflineAndRestore()
+        {
+            var executable = Environment.GetEnvironmentVariable("INDULINK_TEST_SNAP7_SERVER");
+            if (string.IsNullOrEmpty(executable)) Assert.Ignore("需要本机 Snap7Server。");
+            EnsureTheme();
+            RunDispatcher(async () =>
+            {
+                var control = new Snap7ServerTab();
+                var port = FreePort();
+                ((TextBox)control.FindName("Snap7ServerAddressTextBox")).Text = "127.0.0.1";
+                ((TextBox)control.FindName("Snap7ServerPortTextBox")).Text = port.ToString();
+                var button = (Button)control.FindName("OfflineButton");
+                try
+                {
+                    await control.StartServerAsync(executable);
+                    var panel = (RequestFaultPanel)control.FindName("S7Faults");
+                    ((TextBox)panel.FindName("TargetBox")).Text = "3";
+                    panel.Apply();
+                    Assert.That(panel.GetSummary(), Does.Contain("3"));
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitForUiAsync(() => button.IsEnabled && (string)button.Content == "恢复连接");
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitForUiAsync(() => button.IsEnabled && (string)button.Content == "模拟断线");
+                    await RenderPreviewAsync(control, "s7-faults", 960);
+                }
+                finally { await control.ResetSnap7ServerAsync(); }
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
             });
         }
 
@@ -259,18 +297,18 @@ namespace InduLink.Tests
             return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        private static async Task RenderPreviewAsync(FrameworkElement control, string name)
+        private static async Task RenderPreviewAsync(FrameworkElement control, string name, int height = 600)
         {
             // Optional local visual artifact, enabled only when explicitly configured by the test runner.
             var directory = Environment.GetEnvironmentVariable("INDULINK_TEST_UI_PREVIEW");
             if (string.IsNullOrEmpty(directory)) return;
             Directory.CreateDirectory(directory);
-            control.Measure(new Size(1060, 600));
-            control.Arrange(new Rect(0, 0, 1060, 600));
+            control.Measure(new Size(1060, height));
+            control.Arrange(new Rect(0, 0, 1060, height));
             control.UpdateLayout();
             await control.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             control.UpdateLayout();
-            var bitmap = new RenderTargetBitmap(1060, 600, 96, 96, PixelFormats.Pbgra32);
+            var bitmap = new RenderTargetBitmap(1060, height, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(control);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));

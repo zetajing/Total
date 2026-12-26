@@ -12,7 +12,7 @@ namespace InduLink.Protocols.S7
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClosePlc();
-            var plc = new Plc(_options.CpuType, _options.Host, _options.Rack, _options.Slot);
+            var plc = new Plc(_options.CpuType, _options.Host, _options.Port, _options.Rack, _options.Slot);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(_options.ConnectTimeoutMilliseconds);
             try

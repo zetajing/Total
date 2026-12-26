@@ -31,7 +31,11 @@
                     <TextBlock Grid.Row="0" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="设备 ID" />
                     <TextBox x:Name="S7DeviceIdTextBox" Grid.Row="0" Grid.Column="1" Margin="0,6,0,6" Text="s7-1" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="主机" />
-                    <TextBox x:Name="S7HostTextBox" Grid.Row="1" Grid.Column="1" Margin="0,6,0,6" Text="127.0.0.1" />
+                    <DockPanel Grid.Row="1" Grid.Column="1" Margin="0,6,0,6">
+                        <TextBox x:Name="S7PortTextBox" DockPanel.Dock="Right" Width="80" Text="102" />
+                        <TextBlock DockPanel.Dock="Right" Text="端口" Margin="10,0,6,0" VerticalAlignment="Center" />
+                        <TextBox x:Name="S7HostTextBox" Text="127.0.0.1" />
+                    </DockPanel>
                     <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,8" VerticalAlignment="Center" Text="CPU 型号" />
                     <ComboBox x:Name="S7CpuTypeComboBox" Grid.Row="2" Grid.Column="1" Margin="0,6,0,6"
                               SelectionChanged="CpuTypeComboBox_SelectionChanged" />
