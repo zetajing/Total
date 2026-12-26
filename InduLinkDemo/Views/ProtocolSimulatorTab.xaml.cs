@@ -46,6 +46,7 @@ namespace InduLinkDemo.Views
             };
             _refreshTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => RefreshValues(), Dispatcher);
             _refreshTimer.Stop();
+            _restartTimer.Tick += RestartButton_Click;
             Loaded += (_, _) => { if (_simulator?.IsRunning == true) _refreshTimer.Start(); };
             Unloaded += (_, _) => _refreshTimer.Stop();
             ConfigureProtocol(false);
@@ -65,6 +66,7 @@ namespace InduLinkDemo.Views
                 ? "客户端使用下方 Endpoint 和 ns=2;s=<名称>。默认无加密连接；勾选加密后需双向信任应用证书。节点可浏览、读写和订阅。"
                 : "客户端设备类型选择 Generic Modbus，站号与下方一致。地址 C/DI 为 Bool，HR/IR 为数值；多寄存器使用高字在前。";
             ModbusSettingsPanel.Visibility = opcUa ? Visibility.Collapsed : Visibility.Visible;
+            ModbusFaultPanel.Visibility = ModbusSettingsPanel.Visibility;
             OpcUaSettingsPanel.Visibility = opcUa ? Visibility.Visible : Visibility.Collapsed;
             CertificatePanel.Visibility = opcUa ? Visibility.Visible : Visibility.Collapsed;
             CertificateDirectoryTextBox.Text = OpcUaSimulator.DefaultCertificateStoreDirectory;
@@ -117,6 +119,7 @@ namespace InduLinkDemo.Views
                     startup.CancelAfter(TimeSpan.FromSeconds(15));
                     await service.StartAsync(startup.Token);
                     _simulator = service;
+                    ResetFaultSettings();
                 }
                 catch { await service.DisposeAsync(); throw; }
                 StatusText.Text = "运行中 · " + service.Endpoint;
@@ -124,9 +127,10 @@ namespace InduLinkDemo.Views
                 StatusText.Foreground = Brushes.ForestGreen;
                 _context?.DemoLogger.Info(TitleText.Text + " 已启动：" + service.Endpoint);
                 _refreshTimer.Start();
-                RefreshValues();
             }
             finally { SetBusy(false); _operationGate.Release(); }
+            // 解除忙状态后立即显示首帧和故障状态，无需等待下一次定时刷新。
+            RefreshValues();
         }
 
         internal async Task StopAsync()
@@ -136,12 +140,15 @@ namespace InduLinkDemo.Views
             {
                 SetBusy(true);
                 _refreshTimer.Stop();
+                _restartTimer.Stop();
                 if (_simulator != null)
                 {
                     await _simulator.DisposeAsync();
                     _simulator = null;
                 }
                 StatusText.Text = "已停止";
+                FaultStatusText.Text = "启动服务后可用";
+                FaultStatusText.Foreground = Brushes.SlateGray;
                 _lastUiError = null;
                 StatusText.Foreground = Brushes.SlateGray;
             }
@@ -161,7 +168,11 @@ namespace InduLinkDemo.Views
             var running = _simulator?.IsRunning == true;
             StartButton.IsEnabled = !busy && !running && !_closing;
             StopButton.IsEnabled = !busy && running;
-            OpenClientButton.IsEnabled = !busy && running && PointsGrid.SelectedItem != null;
+            var online = running && !_simulator.IsOffline;
+            OpenClientButton.IsEnabled = !busy && online && PointsGrid.SelectedItem != null;
+            FaultPanel.IsEnabled = !busy && running && !_closing;
+            DisconnectButton.Content = running && !online ? "恢复连接" : "模拟断线";
+            RestartButton.IsEnabled = online;
             SettingsPanel.IsEnabled = !busy && !running;
             CertificatePanel.IsEnabled = !busy && !running;
             PointsGrid.IsReadOnly = busy || running;
@@ -179,8 +190,10 @@ namespace InduLinkDemo.Views
                 foreach (var row in _rows)
                     if (values.TryGetValue(row.Address.Trim(), out var value)) row.CurrentValue = value.Text;
                 var error = _lastUiError ?? _simulator.LastError;
-                StatusText.Text = "运行中 · " + _simulator.Endpoint + (string.IsNullOrEmpty(error) ? "" : " · " + error);
-                StatusText.Foreground = string.IsNullOrEmpty(error) ? Brushes.ForestGreen : Brushes.IndianRed;
+                var state = _simulator.IsOffline ? "模拟断线中 · " : "运行中 · ";
+                StatusText.Text = state + _simulator.Endpoint + (string.IsNullOrEmpty(error) ? "" : " · " + error);
+                StatusText.Foreground = string.IsNullOrEmpty(error) && !_simulator.IsOffline ? Brushes.ForestGreen : Brushes.IndianRed;
+                RefreshFaultStatus();
             }
             catch (Exception ex) { ReportError(ex); _refreshTimer.Stop(); }
         }

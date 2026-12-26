@@ -86,6 +86,64 @@ namespace InduLink.Tests
         }
 
         [Test, Apartment(ApartmentState.STA)]
+        public void SimulatorFaultControlsApplyClearAndRestartWithoutExportingRuntimeState()
+        {
+            EnsureTheme();
+            RunDispatcher(async () =>
+            {
+                var control = new ProtocolSimulatorTab();
+                ((TextBox)control.FindName("PortTextBox")).Text = "0";
+                var panel = (Expander)control.FindName("FaultExpander");
+                var summary = (TextBlock)control.FindName("FaultStatusText");
+                var disconnect = (Button)control.FindName("DisconnectButton");
+                var configuration = control.ExportConfiguration();
+                try
+                {
+                    await control.StartAsync();
+                    panel.IsExpanded = true;
+                    ((TextBox)control.FindName("DelayBox")).Text = "30";
+                    ((TextBox)control.FindName("JitterBox")).Text = "20";
+                    ((TextBox)control.FindName("BadAddressBox")).Text = "HR2";
+                    ClickButton(control, "ApplyFaultsButton");
+                    ClickButton(control, "ReadTimeoutButton");
+                    ClickButton(control, "DropReplyButton");
+                    Assert.That(summary.Text, Does.Contain("持续故障").And.Contain("超时").And.Contain("确认"));
+                    Assert.AreEqual(configuration, control.ExportConfiguration());
+                    await RenderPreviewAsync(control, "modbus-faults");
+                    ClickButton(control, "ClearFaultsButton");
+                    Assert.AreEqual("无待触发故障", summary.Text);
+
+                    ClickButton(control, "DisconnectButton");
+                    await WaitForUiAsync(() => disconnect.IsEnabled && (string)disconnect.Content == "恢复连接");
+                    Assert.IsFalse(((Button)control.FindName("OpenClientButton")).IsEnabled);
+                    ClickButton(control, "DisconnectButton");
+                    await WaitForUiAsync(() => disconnect.IsEnabled && (string)disconnect.Content == "模拟断线");
+                    ((TextBox)control.FindName("RestartSecondsBox")).Text = "2";
+                    ClickButton(control, "ApplyFaultsButton");
+                    await WaitForUiAsync(() => summary.Text.Contains("已重启"));
+                    await control.StopAsync();
+                    Assert.IsFalse(disconnect.IsEnabled);
+                    await control.StartAsync();
+                    Assert.AreEqual("无待触发故障", summary.Text);
+                }
+                finally { await control.ResetAsync(); }
+            });
+        }
+
+        private static void ClickButton(ProtocolSimulatorTab control, string name)
+        {
+            var button = (Button)control.FindName(name);
+            Assert.IsTrue(button.IsEnabled, name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private static async Task WaitForUiAsync(Func<bool> ready)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            while (!ready()) await Task.Delay(20, timeout.Token);
+        }
+
+        [Test, Apartment(ApartmentState.STA)]
         public void InvalidPointEditBlocksStartupAndCanBeCorrected()
         {
             EnsureTheme();

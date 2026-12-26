@@ -14,6 +14,80 @@ Demo 的 **调试与维护 → 虚拟 PLC** 提供三个页签：已有的 Sieme
 
 “在客户端打开”用于 Modbus TCP / OPC UA，Modbus 自动选择 Generic Modbus Profile，OPC UA 使用选中变量的完整 NodeId。该操作只传递参数，不自动连接或写入；若目标客户端正在连接或已经连接，会提示先断开，避免覆盖现有会话。
 
+## 故障模拟
+
+进入 **调试与维护 → 虚拟 PLC**，启动 Modbus TCP 或 OPC UA 服务，展开 **故障模拟**。所有故障默认关闭，按模拟器实例隔离。导出 JSON 不包含故障设置，停止服务再启动时清空设置和计数。此处的操作只作用于模拟服务。S7 仍使用独立的 Snap7 Server。
+
+### 断线、恢复与重启
+
+| 操作 | 客户端连接 | 模拟点位 |
+| --- | --- | --- |
+| 模拟断线 | 关闭监听，断开全部客户端 | 保留当前值，暂停递增和切换 |
+| 恢复连接 | 恢复原端口，客户端需要重连 | 从保留值继续变化 |
+| 立即重启 | 断开客户端并重开原端口 | 已配置点位恢复初值 |
+| 周期重启 | 输入 2～86400 秒并点“应用设置”，0 关闭 | 每次按立即重启处理 |
+| 清除故障 | 停止周期重启，离线时尝试恢复监听 | 保留当前值，清除持续和单次故障及计数 |
+
+周期重启由 Demo 定时执行，切换到客户端页面后仍然有效。手动断线期间周期暂停。端口被占用导致恢复失败时会保持离线，释放端口后可再次恢复。单独模拟断线或重启会保留故障设置。使用多个实例测试同时掉线时，每台模拟器应使用不同的监听端口。
+
+### Modbus TCP 请求故障
+
+持续设置需点击 **应用设置**。单次按钮立即生效，无需再次应用。查看页面上的“当前值”或调用本地 `ReadValues()` 不消耗故障。
+
+| 设置 | 网络请求的实际行为 |
+| --- | --- |
+| 延迟、随机增加 | 各 0～60000 ms。处理前等待固定时间，再加上 0 到随机上限的毫秒数。延迟长于客户端超时时间时，客户端可能先超时，写请求仍可能随后执行。 |
+| 超时概率 | 不执行且不回包，保持连接。设为 100% 可模拟连续超时或长期无响应。 |
+| 异常概率 | 不执行，返回 04 设备故障。两项概率均为整数百分比，合计不超过 100%。 |
+| 故障读地址 | 填入一个地址，如 `HR2`。包含该地址的整个读块返回 02，其他读块正常。留空关闭。 |
+| 下一次读取超时 / 断开连接 | 仅丢弃该次读响应，或在收到读请求后关闭发起请求的连接。 |
+| 下一次读取长度不足 / 数据异常 | 返回少 1 字节的完整短响应，或翻转第一个数据字节的最低位。模拟内存保持不变。 |
+| 下一次写入丢确认 | 写入成功后不发送响应。先在模拟器核对值，再重连读回。切勿根据超时自动重发命令。 |
+
+单次故障以**协议请求**为单位，同一模拟器的所有客户端共享。读故障匹配功能码 01～04，写确认匹配 05、06、15、16、23（十进制）。再次指定单次读故障会替换前一个，读写可分别设置。测试时可先暂停后台轮询，避免轮询抢先触发。先匹配单次故障，再匹配故障读地址，最后抽取概率。延迟独立生效。清除设置不会撤销已开始处理的请求。每个 Modbus TCP 实例最多同时接入 128 个客户端，半帧接收与回包分别限时 10 秒。
+
+### 用 SDK 复现写入丢确认
+
+下例只连接当前进程启动的本机模拟器，端口由系统分配。项目需引用 `InduLink.Simulation`、`InduLink.Runtime` 和 Modbus 模块。
+
+```csharp
+using InduLink.Abstractions;
+using InduLink.Exceptions;
+using InduLink.Protocols.Modbus;
+using InduLink.Runtime;
+using InduLink.Simulation;
+
+await using var simulator = new ModbusTcpSimulator(new[]
+{
+    new SimulationPoint("HR0", DataType.Int16, "7")
+}, port: 0);
+await simulator.StartAsync();
+using var client = ModbusTcpClient.Create("127.0.0.1", port: simulator.Port,
+    deviceProfile: ModbusDeviceProfiles.Generic);
+await client.ConnectAsync();
+
+simulator.Faults.DropNextWriteReply();
+var write = new WriteRequest(client.DeviceId, "HR0", DataType.Int16, (short)42,
+    timeout: TimeSpan.FromSeconds(1));
+try
+{
+    await client.WriteAsync(write, CancellationToken.None);
+}
+catch (InduLinkWriteUncertainException)
+{
+    // 客户端没有收到确认。此处只重连读回，不再发写命令。
+    await client.DisconnectAsync();
+    await client.ConnectAsync();
+    Console.WriteLine(await client.ReadInt16Async("HR0")); // 42
+}
+```
+
+调用 `simulator.Faults.Configure(delayMs: 30, jitterMs: 20, badReadAddress: "HR2")` 可替换持续设置。
+`simulator.Faults.SetNextReadFault(ModbusReadFault.Timeout)` 安排一次读超时，
+`simulator.Faults.Clear()` 清除请求故障，`Count` 和 `LastFault` 可查看已注入次数及最近一次原因。
+两种服务均可调用 `SimulateDisconnectAsync()`、`RestoreConnectionAsync()` 和 `RestartAsync()`。
+模拟断线时 `IsRunning` 和 `IsOffline` 均为 true。
+
 ## Modbus TCP
 
 默认监听 `127.0.0.1:1502`，站号 `1`。客户端设备类型选择 **Generic Modbus**（配置键 `generic-modbus`），无需套用 PLC 品牌地址映射。

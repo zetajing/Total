@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using System.Threading;
-using System.Threading.Tasks;
 using InduLink.Abstractions;
 using InduLink.Protocols.Common;
 using InduLink.Protocols.Modbus;
@@ -12,7 +10,7 @@ using NModbus;
 namespace InduLink.Simulation
 {
     /// <summary>Real Modbus TCP slave with a generic big endian register map.</summary>
-    public sealed class ModbusTcpSimulator : ProtocolSimulator
+    public sealed partial class ModbusTcpSimulator : ProtocolSimulator
     {
         private readonly object _memorySync = new object();
         private readonly IPAddress _address;
@@ -20,10 +18,6 @@ namespace InduLink.Simulation
         private readonly byte _slaveId;
         private readonly Dictionary<string, ModbusAddress> _addresses = new Dictionary<string, ModbusAddress>(StringComparer.OrdinalIgnoreCase);
         private readonly MemoryStore _store;
-        private TcpListener _listener;
-        private IModbusTcpSlaveNetwork _network;
-        private CancellationTokenSource _listenCancellation;
-        private Task _listenTask = Task.CompletedTask;
 
         public ModbusTcpSimulator(IEnumerable<SimulationPoint> points, string address = "127.0.0.1", int port = 1502,
             byte slaveId = 1, TimeSpan? interval = null) : base(points, StringComparer.OrdinalIgnoreCase, interval)
@@ -51,78 +45,8 @@ namespace InduLink.Simulation
             }
         }
 
-        public int Port => _listener == null ? _port : ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public int Port => _boundPort ?? _port;
         public override string Endpoint => "modbus.tcp://" + (_address.AddressFamily == AddressFamily.InterNetworkV6 ? "[" + _address + "]" : _address.ToString()) + ":" + Port + " (Unit " + _slaveId + ")";
-
-        protected override Task StartTransportAsync(CancellationToken cancellationToken)
-        {
-            _listener = new TcpListener(_address, _port);
-            _listener.Start();
-            var factory = new ModbusFactory();
-            _network = factory.CreateSlaveNetwork(_listener);
-            _network.AddSlave(factory.CreateSlave(_slaveId, _store));
-            _listenCancellation = new CancellationTokenSource();
-            _listenTask = _network.ListenAsync(_listenCancellation.Token);
-            return Task.CompletedTask;
-        }
-
-        protected override async Task StopTransportAsync()
-        {
-            try
-            {
-                if (_listener != null && _network != null && !_listenTask.IsCompleted)
-                    await WaitForAcceptQueueAsync(_listener, _network).ConfigureAwait(false);
-            }
-            finally
-            {
-                // 即使读取监听队列状态发生异常，也必须关闭端口并释放驱动。
-                await CloseListenerAsync().ConfigureAwait(false);
-            }
-        }
-
-        private async Task CloseListenerAsync()
-        {
-            try
-            {
-                _listenCancellation?.Cancel();
-                _listener?.Stop();
-                await _listenTask.ConfigureAwait(false);
-            }
-            catch (Exception error) when (_listenCancellation?.IsCancellationRequested == true &&
-                error is OperationCanceledException or ObjectDisposedException or SocketException)
-            {
-                return;
-            }
-            finally
-            {
-                try { _network?.Dispose(); }
-                finally
-                {
-                    _network = null;
-                    _listener = null;
-                    _listenCancellation?.Dispose();
-                    _listenCancellation = null;
-                    _listenTask = Task.CompletedTask;
-                }
-            }
-        }
-
-        private static async Task WaitForAcceptQueueAsync(
-            TcpListener listener, IModbusTcpSlaveNetwork network)
-        {
-            // 握手完成到驱动登记存在时间差，队列为空且已接入数量稳定后再停止。
-            const int POLL_MS = 2;
-            const int MAX_WAIT_MS = 50;
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            var count = network.Masters.Count;
-            while (timer.ElapsedMilliseconds < MAX_WAIT_MS)
-            {
-                await Task.Delay(POLL_MS).ConfigureAwait(false);
-                int current = network.Masters.Count;
-                if (count == current && !listener.Pending()) break;
-                count = current;
-            }
-        }
 
         protected override object ReadPointValue(SimulationPoint point)
         {
