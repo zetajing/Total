@@ -115,7 +115,9 @@ jobs:
 
   package:
     name: Validate version, examples and release archives
-    if: github.event_name == 'push' && !github.event.deleted
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     env:
       PACKAGE_TAG: ${{ github.ref_type == 'branch' && 'dev-latest' || github.ref_name }}
     runs-on: windows-latest
@@ -142,7 +144,7 @@ jobs:
 
   preview:
     name: Publish verified development preview
-    if: github.event_name == 'push' && github.ref_type == 'branch' && !github.event.deleted
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.deleted
     needs: [sdk, build, databases, package]
     permissions:
       contents: write
