@@ -21,11 +21,17 @@ git push origin "refs/tags/$tag"
 
 ## 触发与权限
 
-- master、codex/** 分支推送和面向 master 的拉取请求执行编译与测试。手动运行 Build and test 也只做测试。
-- 仅推送 v 开头的标签会进入打包流程。必须严格匹配 vX.Y.Z、版本号与更新记录。不支持使用预发布后缀发布正式版。
+- 包含本工作流的任意分支推送都会编译、测试和打包。面向 master 的拉取请求和手动运行只做测试。
+- 仅推送 v 开头的标签会触发正式发布。必须严格匹配 vX.Y.Z、版本号与更新记录。不支持使用预发布后缀发布正式版。
 - Windows 构建 SDK、应用、Demo 和 Snap7，Linux 使用临时 MySQL、SQL Server 做集成测试。独立 Windows 打包任务还会验证文档示例、解压重建、DLL 版本和哈希。真实设备测试不属于此发布流程。
 - 三个测试任务和打包任务全部成功后，独立发布任务使用内置 GITHUB_TOKEN 的 contents: write 权限。它只读取已验证的构建产物，不运行仓库中的构建代码。建议限制 v* 标签创建权限，仅允许发布维护者操作。
 - 任务检查版本递增，创建草稿并上传附件，再回读并核对哈希，最后公开并检查 latest。维护者可在 [Actions](https://github.com/zetajing/Total/actions) 查看日志，在 [Releases](https://github.com/zetajing/Total/releases) 选择旧版本。
+
+## 开发预览版
+
+分支推送通过三组测试和打包校验后，自动更新[开发预览版](https://github.com/zetajing/Total/releases/tag/dev-latest)。各分支共用一个 dev-latest 标签，按工作流运行编号防止旧构建回退覆盖。仅移动该预览标签，正式标签保持不变。预览版标记为 Pre-release，正式版保留 Latest。
+
+预览版沿用当前基础版本号。追溯具体构建时请保存发布页上的提交号和 SHA256.txt。附件分批更新，下载期间如遇校验失败，请等发布任务结束后重新下载整套文件。若上传中断，先检查 Actions 日志，再重跑失败的发布任务。
 
 ## 发布附件
 

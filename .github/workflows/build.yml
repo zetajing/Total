@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [ master, 'codex/**' ]
+    branches: [ '**' ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master ]
@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # 避免上传附件时被下一次推送中断。
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   sdk:
@@ -114,7 +115,9 @@ jobs:
 
   package:
     name: Validate version, examples and release archives
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && !github.event.deleted
+    env:
+      PACKAGE_TAG: ${{ github.ref_type == 'branch' && 'dev-latest' || github.ref_name }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -123,11 +126,11 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Check tag and changelog
-        run: ./tools/New-Release.ps1 -Tag $env:GITHUB_REF_NAME -CheckOnly
+        run: ./tools/New-Release.ps1 -Tag $env:PACKAGE_TAG -CheckOnly
       - name: Compile documentation examples
         run: ./tools/Test-DocExamples.ps1
       - name: Build and verify release files
-        run: ./tools/New-Release.ps1 -Tag $env:GITHUB_REF_NAME -OutputDirectory artifacts/dist
+        run: ./tools/New-Release.ps1 -Tag $env:PACKAGE_TAG -OutputDirectory artifacts/dist
       - uses: actions/upload-artifact@v4
         with:
           name: verified-release
@@ -136,6 +139,56 @@ jobs:
           path: |
             artifacts/dist/assets/*
             artifacts/dist/notes.md
+
+  preview:
+    name: Publish verified development preview
+    if: github.event_name == 'push' && github.ref_type == 'branch' && !github.event.deleted
+    needs: [sdk, build, databases, package]
+    permissions:
+      contents: write
+    concurrency: development-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+      - name: Update dev-latest and verify published files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=dev-latest
+          title="InduLink dev-latest #$GITHUB_RUN_NUMBER"
+          (cd assets && sha256sum --check SHA256.txt)
+          printf '\n来源分支 `%s` · [提交 %s](%s/%s/commit/%s) · [构建记录](%s/%s/actions/runs/%s)\n' \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_SHA" \
+            "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >> notes.md
+          previous=$(gh release list --limit 1000 --json tagName,name,isPrerelease \
+            --jq '.[] | select(.tagName=="dev-latest") | [.name,.isPrerelease] | @tsv')
+          if [[ -z "$previous" ]]; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$title" --notes-file notes.md assets/*
+          else
+            # 只更新本流程管理的预览版，旧构建重跑不能覆盖新构建。
+            [[ "$previous" =~ ^InduLink\ dev-latest\ #([0-9]+)[[:space:]]true$ ]] || exit 1
+            if (( BASH_REMATCH[1] > GITHUB_RUN_NUMBER )); then
+              echo "A newer preview has already been published."
+              exit 0
+            fi
+            gh release upload "$tag" assets/*.zip --clobber
+            gh release upload "$tag" assets/SHA256.txt --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev-latest" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit "$tag" --prerelease --latest=false --title "$title" --notes-file notes.md
+          fi
+          gh release download "$tag" --dir downloaded
+          cmp assets/SHA256.txt downloaded/SHA256.txt
+          (cd downloaded && sha256sum --check SHA256.txt)
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/dev-latest" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
 
   release:
     name: Publish verified stable release

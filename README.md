@@ -4,6 +4,8 @@
 
 ## 下载与中文使用手册
 
+试用新功能可下载[开发预览版 dev-latest](https://github.com/zetajing/Total/releases/tag/dev-latest)。该版本随通过测试的代码更新，请记录发布页上的提交号并校验附件。
+
 以下下载指向[最新正式版](https://github.com/zetajing/Total/releases/latest)。开发分支可能包含尚未发布的功能。维护已有设备时，可从[历史版本](https://github.com/zetajing/Total/releases)选择与现场一致的版本。
 
 [下载完整中文文档](https://github.com/zetajing/Total/releases/latest/download/Documentation.zip) · [SHA-256 校验清单](https://github.com/zetajing/Total/releases/latest/download/SHA256.txt) · [版本记录](CHANGELOG.md) · [发布与校验指南](docs/releasing.md)

@@ -10,13 +10,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 [xml]$props = Get-Content "$root/Directory.Build.props" -Raw
 $version = [string]$props.Project.PropertyGroup.VersionPrefix
-if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or $Tag -cne "v$version") {
+$isPreview = $Tag -ceq 'dev-latest'
+if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+    throw "Invalid VersionPrefix: $version"
+}
+if (!$isPreview -and $Tag -cne "v$version") {
     throw "Tag $Tag must match v$version (vMAJOR.MINOR.PATCH)"
 }
 $changes = Get-Content "$root/CHANGELOG.md" -Raw -Encoding UTF8
 $section = [regex]::Match($changes, '(?ms)^## ([^\r\n]+)\r?\n(.*?)(?=^## |\z)')
 $notes = $section.Groups[2].Value.Trim()
-if ($section.Groups[1].Value.Trim() -cne $version -or !$notes) {
+if ($isPreview) {
+    # 预览版随分支更新，不能将上次正式版的更新记录当成本次说明。
+    $notes = "开发预览版，基础版本 $version。仅供开发测试，附件会随新构建替换。"
+} elseif ($section.Groups[1].Value.Trim() -cne $version -or !$notes) {
     throw "First CHANGELOG.md section must be ## $version with release notes"
 }
 Write-Host "Validated $Tag"
