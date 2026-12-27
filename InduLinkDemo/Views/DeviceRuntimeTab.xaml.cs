@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.Windows.Threading;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +17,7 @@ namespace InduLinkDemo.Views
         private readonly ObservableCollection<RuntimeDeviceInfo> _devices = new ObservableCollection<RuntimeDeviceInfo>();
         private readonly ObservableCollection<RuntimeValueInfo> _values = new ObservableCollection<RuntimeValueInfo>();
         private DemoAppContext _ctx;
+        private CancellationTokenSource _startup;
         private const int REFRESH_MS = 250;
         private readonly DispatcherTimer _refresh = new();
         private readonly object _sync = new();
@@ -49,11 +51,29 @@ namespace InduLinkDemo.Views
 
         private async void StartButton_Click(object sender, RoutedEventArgs e)
         {
-            await RunAsync("启动设备运行中心", () => _ctx.Runtime.StartAsync());
+            using var startup = new CancellationTokenSource();
+            _startup = startup;
+            try
+            {
+                await RunAsync("启动设备运行中心", () => _ctx.Runtime.StartAsync(startup.Token));
+            }
+            finally
+            {
+                _startup = null;
+            }
         }
 
         private async void StopButton_Click(object sender, RoutedEventArgs e)
         {
+            // 应用层启动期间持有生命周期锁，直接取消本次启动并等待宿主回滚。
+            if (_startup != null)
+            {
+                StopButton.IsEnabled = false;
+                RuntimeStatusTextBlock.Text = "正在取消启动…";
+                try { await _startup.CancelAsync(); }
+                catch (Exception error) { _ctx.HandleError("取消启动失败。", error, true); }
+                return;
+            }
             await RunAsync("停止设备运行中心", () => _ctx.Runtime.StopAsync());
         }
 
@@ -185,6 +205,13 @@ namespace InduLinkDemo.Views
                 _ctx.SetHeaderStatus(actionName + "完成", Brushes.LightGreen);
                 _ctx.DemoLogger.Info(actionName + "完成。devices=" + _devices.Count);
             }
+            catch (OperationCanceledException) when (_startup?.IsCancellationRequested == true)
+            {
+                UpdateSummary();
+                RuntimeStatusTextBlock.Text = "启动已取消";
+                RuntimeStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+                _ctx.SetHeaderStatus("启动已取消", Brushes.LightGray);
+            }
             catch (Exception ex)
             {
                 RuntimeStatusTextBlock.Text = actionName + "失败：" + ex.Message;
@@ -201,7 +228,7 @@ namespace InduLinkDemo.Views
         {
             ReloadButton.IsEnabled = !busy && !_ctx.Runtime.IsRunning;
             StartButton.IsEnabled = !busy && !_ctx.Runtime.IsRunning;
-            StopButton.IsEnabled = !busy && _ctx.Runtime.IsRunning;
+            StopButton.IsEnabled = busy ? _startup != null : _ctx.Runtime.IsRunning;
         }
     }
 }

@@ -11,6 +11,9 @@ namespace InduLink.Runtime
 {
     public sealed class InduLinkDeviceHostOptions
     {
+        /// <summary>首次连接的最大并发设备数，设为 1 可按配置顺序启动。</summary>
+        public int MaxConcurrentStarts { get; set; } = 4;
+
         private const int DEFAULT_RECONNECT_LIMIT = 4;
 
         /// <summary>同一宿主同时恢复连接和订阅的设备上限，避免网络恢复时集中请求。</summary>
@@ -26,6 +29,10 @@ namespace InduLink.Runtime
         private readonly Dictionary<string, InduLinkHostedDevice> _devices = new Dictionary<string, InduLinkHostedDevice>(StringComparer.OrdinalIgnoreCase);
         private readonly IInduLinkLogger _logger;
         private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
+        private readonly int _start_limit;
+        private readonly object _startup_sync = new();
+        private CancellationTokenSource _startup;
+        private Task _cancel_start = Task.CompletedTask;
         private int _started;
         private Task _stop_task = Task.CompletedTask;
         private int _disposed;
@@ -48,6 +55,9 @@ namespace InduLink.Runtime
 
             _logger = logger ?? NullInduLinkLogger.Instance;
             options ??= new InduLinkDeviceHostOptions();
+            _start_limit = options.MaxConcurrentStarts;
+            if (_start_limit <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentStarts));
             var limit = options.MaxConcurrentReconnects;
             if (limit <= 0)
                 throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentReconnects));
@@ -144,36 +154,74 @@ namespace InduLink.Runtime
                     throw new InvalidOperationException("Retry StopAsync before restarting.");
                 if (Volatile.Read(ref _started) != 0) return;
 
+                using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                lock (_startup_sync)
+                {
+                    ThrowIfDisposed();
+                    _startup = startup;
+                }
                 try
                 {
-                    foreach (var device in _devices.Values)
+                    // 独立设备并发首连，等待所有已开始的连接退出后才能回滚。
+                    var options = new ParallelOptions
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        await device.StartAsync(cancellationToken).ConfigureAwait(false);
-                    }
+                        MaxDegreeOfParallelism = _start_limit,
+                        CancellationToken = startup.Token
+                    };
+                    await Parallel.ForEachAsync(_devices.Values, options, async (device, token) =>
+                    {
+                        await device.StartAsync(token).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    startup.Token.ThrowIfCancellationRequested();
                     Volatile.Write(ref _started, 1);
                 }
                 catch
                 {
                     PauseReconnects();
-                    var rollbackFailed = false;
+                    var pending = new List<Task<bool>>();
                     foreach (var device in _devices.Values)
                     {
-                        if (!device.IsStarted) continue;
-                        try { await device.StopAsync(CancellationToken.None).ConfigureAwait(false); }
-                        catch (Exception ex)
-                        {
-                            rollbackFailed = true;
-                            _logger.Error("Device start rollback failed: " + device.Device.DeviceName, ex);
-                        }
+                        if (device.IsStarted) pending.Add(RollbackDeviceAsync(device));
                     }
-                    Volatile.Write(ref _started, rollbackFailed ? 1 : 0);
+                    var failures = await Task.WhenAll(pending).ConfigureAwait(false);
+                    Volatile.Write(ref _started, Array.Exists(failures, failed => failed) ? 1 : 0);
                     throw;
+                }
+                finally
+                {
+                    lock (_startup_sync) _startup = null;
+                    try { await _cancel_start.ConfigureAwait(false); }
+                    catch (Exception error) { _logger.Error("Startup cancellation callback failed.", error); }
+                    _cancel_start = Task.CompletedTask;
                 }
             }
             finally
             {
                 _lifecycleGate.Release();
+            }
+        }
+
+        private async Task<bool> RollbackDeviceAsync(InduLinkHostedDevice device)
+        {
+            try
+            {
+                await device.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                return false;
+            }
+            catch (Exception error)
+            {
+                _logger.Error("Device start rollback failed: " + device.Device.DeviceName, error);
+                return true;
+            }
+        }
+
+        private void CancelStartup()
+        {
+            // 先通知首连取消，再等待生命周期锁。取消回调由启动任务跟踪。
+            lock (_startup_sync)
+            {
+                if (_startup != null && !_startup.IsCancellationRequested)
+                    _cancel_start = _startup.CancelAsync();
             }
         }
 
@@ -210,6 +258,8 @@ namespace InduLink.Runtime
         public async Task StopAsync(CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
+            cancellationToken.ThrowIfCancellationRequested();
+            CancelStartup();
             using var budget = new CancellationTokenSource(_shutdownTimeout);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
             var token = linked.Token;
@@ -281,6 +331,7 @@ namespace InduLink.Runtime
 
         private async Task DisposeCoreAsync()
         {
+            CancelStartup();
             await _lifecycleGate.WaitAsync().ConfigureAwait(false);
             try
             {

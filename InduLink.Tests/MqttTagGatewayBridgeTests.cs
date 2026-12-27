@@ -128,6 +128,66 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task BlockedSnapshotDoesNotHoldOtherDevicesOrOverwriteLiveValue()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway
+            {
+                Devices = new[]
+                {
+                    new TagGatewayDevice("plc", ConnectionStatus.Connected, DateTimeOffset.UtcNow, 0, null),
+                    new TagGatewayDevice("other", ConnectionStatus.Connected, DateTimeOffset.UtcNow, 0, null)
+                }
+            };
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gateway.ReadDelay = release.Task;
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions());
+            var starting = bridge.StartAsync(CancellationToken.None);
+            try
+            {
+                await WaitUntilAsync(() => broker.Publications.Any(item => item.Topic.EndsWith("/other/tags/Value")));
+                Assert.IsTrue(broker.Publications.Any(item => item.Topic.EndsWith("/other/state")));
+                gateway.RaiseValue(9);
+                await WaitUntilAsync(() => broker.Publications.Any(item => item.Topic.EndsWith("/plc/tags/Value")));
+                Assert.IsFalse(starting.IsCompleted);
+            }
+            finally
+            {
+                release.TrySetResult();
+                await starting;
+            }
+            Assert.AreEqual(1, broker.Publications.Count(item => item.Topic.EndsWith("/plc/tags/Value")));
+        }
+
+        [Test]
+        public async Task FullCommandQueueStillPublishesValuesAndStates()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions
+            {
+                MaxPendingWorkItems = 1,
+                MaxConcurrentCommands = 1
+            });
+            await bridge.StartAsync(CancellationToken.None);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gateway.ReadDelay = release.Task;
+            try
+            {
+                broker.RaiseMessage("client-one", "industrial/v1/requests/client-one/read", Command("one"));
+                await WaitUntilAsync(() => gateway.ReadCallCount == 2);
+                gateway.RaiseValue(8);
+                gateway.RaiseState();
+                await WaitUntilAsync(() => broker.Publications.Count(item => item.Topic.EndsWith("/tags/Value")) == 2);
+                await WaitUntilAsync(() => broker.Publications.Count(item => item.Topic.EndsWith("/state")) == 2);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+        }
+
+        [Test]
         public async Task WorkQueueRejectsItemsAboveConfiguredPendingLimit()
         {
             var broker = new FakeBroker();
@@ -297,7 +357,7 @@ namespace InduLink.Tests
         {
             private int _readCallCount;
             public InduLinkTagGatewayOptions Options { get; } = new InduLinkTagGatewayOptions();
-            public IReadOnlyList<TagGatewayDevice> Devices { get; } = new[]
+            public IReadOnlyList<TagGatewayDevice> Devices { get; init; } = new[]
             {
                 new TagGatewayDevice("plc", ConnectionStatus.Connected, DateTimeOffset.UtcNow, 0, null),
             };
@@ -308,10 +368,14 @@ namespace InduLink.Tests
             {
                 return new[] { new TagGatewayTag("Value", DataType.Int16, 1, false, null) };
             }
-            public Task<IReadOnlyList<TagGatewayValue>> ReadAsync(IReadOnlyCollection<TagGatewayReadItem> items, CancellationToken cancellationToken = default)
+            public Task ReadDelay { get; set; } = Task.CompletedTask;
+            public void RaiseState() => DeviceStateChanged?.Invoke(this, new TagGatewayDeviceStateChangedEventArgs(Devices[0]));
+
+            public async Task<IReadOnlyList<TagGatewayValue>> ReadAsync(IReadOnlyCollection<TagGatewayReadItem> items, CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref _readCallCount);
-                return Task.FromResult((IReadOnlyList<TagGatewayValue>)items.Select(item => Value(7)).ToList());
+                if (items.Any(item => item.DeviceName == "plc")) await ReadDelay.WaitAsync(cancellationToken);
+                return items.Select(item => Value(7, item.DeviceName)).ToList();
             }
             public Task<IReadOnlyList<TagGatewayWriteResult>> WriteAsync(IReadOnlyCollection<TagGatewayWriteItem> items, CancellationToken cancellationToken = default)
             {
@@ -326,9 +390,9 @@ namespace InduLink.Tests
             {
                 ValuesChanged?.Invoke(this, new TagGatewayValuesChangedEventArgs(new[] { Value(value) }, DateTimeOffset.UtcNow));
             }
-            private static TagGatewayValue Value(short value)
+            private static TagGatewayValue Value(short value, string device = "plc")
             {
-                return new TagGatewayValue("plc", "Value", DataType.Int16, value, QualityStatus.Good, DateTimeOffset.UtcNow, null, null);
+                return new TagGatewayValue(device, "Value", DataType.Int16, value, QualityStatus.Good, DateTimeOffset.UtcNow, null, null);
             }
 #pragma warning disable CS0067
             private void KeepCompilerHappy()

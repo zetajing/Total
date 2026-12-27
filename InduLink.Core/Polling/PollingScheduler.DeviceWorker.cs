@@ -445,7 +445,7 @@ namespace InduLink.Runtime.Polling
                 }
             }
 
-            private void BeginStop()
+            internal void BeginStop()
             {
                 lock (_lifecycleSync)
                 {

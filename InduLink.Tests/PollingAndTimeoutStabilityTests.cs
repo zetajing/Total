@@ -191,6 +191,61 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task HealthyDeviceKeepsPollingWhileAnotherReadIsBlocked()
+        {
+            await using var scheduler = new PollingScheduler();
+            using var slow = new PollingClient("slow") { BlockReads = true };
+            using var healthy = new PollingClient("healthy");
+            var interval = TimeSpan.FromMilliseconds(50);
+            var received = NewSignal();
+            var count = 0;
+            try
+            {
+                await scheduler.SubscribeAsync(slow, Request("slow", slow.DeviceId, interval),
+                    null, CancellationToken.None);
+                await CompletesWithin(slow.ReadStarted.Task, 2000);
+                await scheduler.SubscribeAsync(healthy, Request("healthy", healthy.DeviceId, interval),
+                    (_, args) =>
+                    {
+                        if (Interlocked.Increment(ref count) >= 3) received.TrySetResult(true);
+                    }, CancellationToken.None);
+                await CompletesWithin(received.Task, 3000);
+            }
+            finally
+            {
+                slow.ReleaseRead.TrySetResult(true);
+            }
+        }
+
+        [Test]
+        public async Task CancelAllWorkersBeforeWaitingForAnyBlockedRead()
+        {
+            var scheduler = new PollingScheduler();
+            using var first = new PollingClient("first") { BlockReads = true };
+            using var second = new PollingClient("second") { BlockReads = true };
+            foreach (var client in new[] { first, second })
+            {
+                await scheduler.SubscribeAsync(client,
+                    Request(client.DeviceId, client.DeviceId, TimeSpan.FromMilliseconds(100)),
+                    null, CancellationToken.None);
+                await CompletesWithin(client.ReadStarted.Task, 2000);
+            }
+
+            var stopping = scheduler.DisposeAsync().AsTask();
+            try
+            {
+                Assert.That(first.ReadToken.IsCancellationRequested, Is.True);
+                Assert.That(second.ReadToken.IsCancellationRequested, Is.True);
+            }
+            finally
+            {
+                first.ReleaseRead.TrySetResult(true);
+                second.ReleaseRead.TrySetResult(true);
+                await CompletesWithin(stopping, 2000);
+            }
+        }
+
+        [Test]
         public async Task DisposeAsync_WaitsWithoutBlockingTheCallerThread()
         {
             var scheduler = new PollingScheduler();
@@ -613,6 +668,7 @@ namespace InduLink.Tests
             public ProtocolKind Kind { get { return ProtocolKind.ModbusTcp; } }
             public bool IsConnected { get { return true; } }
             public ProtocolCapabilities Capabilities { get; private set; }
+            public CancellationToken ReadToken { get; private set; }
             public bool BlockReads { get; set; }
             public Func<object> ReadValue { get; set; }
             public TaskCompletionSource<bool> ReadStarted { get; } = NewSignal();
@@ -627,6 +683,7 @@ namespace InduLink.Tests
 
             public async Task<BatchReadResult> ReadManyAsync(IReadOnlyCollection<ReadRequest> requests, CancellationToken token)
             {
+                ReadToken = token;
                 ReadStarted.TrySetResult(true);
                 if (BlockReads)
                     await ReleaseRead.Task.ConfigureAwait(false);

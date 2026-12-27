@@ -15,6 +15,12 @@ namespace InduLink.Runtime
     /// <summary>控制工业点位向 HTTP、MQTT 和 WebSocket 等远程入口公开时的安全策略。</summary>
     public sealed class InduLinkTagGatewayOptions
     {
+        /// <summary>单批读请求的最大并发设备数，共用通道时可设为 1。</summary>
+        public int MaxConcurrentReads { get; set; } = 4;
+
+        /// <summary>单批写请求的最大并发设备数。默认按顺序写，仅独立设备可设为大于 1。</summary>
+        public int MaxConcurrentWrites { get; set; } = 1;
+
         /// <summary>是否允许远程写入。点位自身还必须标记为 Writable。</summary>
         public bool EnableRemoteWrites { get; set; }
 
@@ -121,9 +127,22 @@ namespace InduLink.Runtime
                 }
             }
 
-            foreach (var group in reads.GroupBy(work => work.Device))
-                await ReadGroupAsync(group.Key, group.ToList(), results, cancellationToken)
-                    .ConfigureAwait(false);
+            var groups = reads.GroupBy(work => work.Device).ToList();
+            var limit = Options.MaxConcurrentReads;
+            if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(Options.MaxConcurrentReads));
+            if (groups.Count <= 1 || limit == 1)
+            {
+                foreach (var group in groups)
+                    await ReadGroupAsync(group.Key, group.ToList(), results, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var options = new ParallelOptions { MaxDegreeOfParallelism = limit, CancellationToken = cancellationToken };
+                await Parallel.ForEachAsync(groups, options, async (group, token) =>
+                {
+                    await ReadGroupAsync(group.Key, group.ToList(), results, token).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
             return Array.AsReadOnly(results);
         }
 
@@ -200,8 +219,23 @@ namespace InduLink.Runtime
                 }
             }
 
-            foreach (var group in writes.GroupBy(work => work.Device))
-                await WriteGroupAsync(group, results, cancellationToken).ConfigureAwait(false);
+            var groups = writes.GroupBy(work => work.Device).ToList();
+            var limit = Options.MaxConcurrentWrites;
+            if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(Options.MaxConcurrentWrites));
+            if (groups.Count <= 1 || limit == 1)
+            {
+                foreach (var group in groups)
+                    await WriteGroupAsync(group, results, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // 取消后仍需逐项区分未发送与结果未知，不能让调度器直接丢弃剩余分组。
+                var options = new ParallelOptions { MaxDegreeOfParallelism = limit };
+                await Parallel.ForEachAsync(groups, options, async (group, _) =>
+                {
+                    await WriteGroupAsync(group, results, cancellationToken).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
             return Array.AsReadOnly(results);
         }
 

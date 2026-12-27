@@ -147,6 +147,10 @@ namespace InduLink.Runtime.Polling
                 workers = _workers.Values.Concat(_retiringWorkers.Keys).Distinct().ToArray();
             }
 
+            // 先通知全部设备取消，避免慢设备阻止其他轮询退出。
+            foreach (var worker in workers)
+                worker.BeginStop();
+
             foreach (var worker in workers)
                 await worker.DisposeAsync().ConfigureAwait(false);
 

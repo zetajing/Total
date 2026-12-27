@@ -22,7 +22,9 @@ namespace InduLink.Protocols.Mqtt
         public bool RetainTelemetry { get; set; } = true;
         public int MaxCommandItems { get; set; } = 200;
         public int MaxCommandPayloadBytes { get; set; } = 64 * 1024;
+        /// <summary>每类任务单独计算的容量上限，包括执行中和等待中的任务。</summary>
         public int MaxPendingWorkItems { get; set; } = 256;
+        /// <summary>命令和点位推送各自的并发上限。状态推送另有独立名额。</summary>
         public int MaxConcurrentCommands { get; set; } = 4;
         public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
         public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(3);
@@ -103,19 +105,25 @@ namespace InduLink.Protocols.Mqtt
             {
                 try
                 {
-                    await PublishSnapshotAsync(startupCancellation.Token).ConfigureAwait(false);
+                    // 状态来自宿主缓存，先发布，避免离线设备拖延其他设备的在线通知。
                     await PublishDeviceStatesAsync(startupCancellation.Token).ConfigureAwait(false);
+                    await PublishSnapshotAsync(startupCancellation.Token).ConfigureAwait(false);
                 }
                 catch
                 {
-                    try { await StopAsync(CancellationToken.None).ConfigureAwait(false); }
+                    try { await StopRunAsync(run, CancellationToken.None).ConfigureAwait(false); }
                     catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0) { }
                     throw;
                 }
             }
         }
 
-        public async Task StopAsync(CancellationToken cancellationToken)
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            return StopRunAsync(null, cancellationToken);
+        }
+
+        private async Task StopRunAsync(WorkRun expectedRun, CancellationToken cancellationToken)
         {
             WorkRun run;
             Task heartbeat;
@@ -123,12 +131,15 @@ namespace InduLink.Protocols.Mqtt
             try
             {
                 if (!IsRunning) return;
+                // 旧快照延迟退出时，不得停止已经重新启动的桥接任务。
+                if (expectedRun != null && !ReferenceEquals(expectedRun, _run)) return;
                 Volatile.Write(ref _running, 0);
                 _broker.MessageReceived -= BrokerOnMessageReceived;
                 _gateway.ValuesChanged -= GatewayOnValuesChanged;
                 _gateway.DeviceStateChanged -= GatewayOnDeviceStateChanged;
                 run = _run;
                 heartbeat = _heartbeatTask;
+                _valueSignatures.Clear();
                 _run = null;
                 _heartbeatTask = null;
                 if (run != null) run.StopAccepting();
@@ -138,7 +149,6 @@ namespace InduLink.Protocols.Mqtt
                 _lifecycleGate.Release();
             }
 
-            _valueSignatures.Clear();
             if (run != null) run.Cancel();
 
             var tasks = new List<Task>();
@@ -180,24 +190,48 @@ namespace InduLink.Protocols.Mqtt
 
         private async Task PublishSnapshotAsync(CancellationToken cancellationToken)
         {
-            var requests = new List<TagGatewayReadItem>();
-            foreach (var device in _gateway.Devices)
+            // 各设备独立完成读取和发布，慢设备不阻挡其他设备的首批数据。
+            int limit = _gateway.Options.MaxConcurrentReads;
+            if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(_gateway.Options.MaxConcurrentReads));
+            var options = new ParallelOptions
             {
-                foreach (var tag in _gateway.GetTags(device.Name))
+                MaxDegreeOfParallelism = limit,
+                CancellationToken = cancellationToken
+            };
+            await Parallel.ForEachAsync(_gateway.Devices, options, async (device, token) =>
+            {
+                var tags = _gateway.GetTags(device.Name);
+                for (var offset = 0; offset < tags.Count; offset += _options.MaxCommandItems)
                 {
-                    requests.Add(new TagGatewayReadItem(device.Name, tag.Name));
+                    var batch = tags.Skip(offset).Take(_options.MaxCommandItems)
+                        .Select(tag => new TagGatewayReadItem(device.Name, tag.Name)).ToList();
+                    var values = await _gateway.ReadAsync(batch, token).ConfigureAwait(false);
+                    foreach (var value in values)
+                        await PublishInitialValueAsync(value, token).ConfigureAwait(false);
                 }
-            }
+            }).ConfigureAwait(false);
+        }
 
-            for (var offset = 0; offset < requests.Count; offset += _options.MaxCommandItems)
+        private async Task PublishInitialValueAsync(TagGatewayValue value, CancellationToken token)
+        {
+            if (value == null || string.IsNullOrWhiteSpace(value.DeviceName) ||
+                string.IsNullOrWhiteSpace(value.TagName)) return;
+
+            // 点位变化可能早于慢快照返回，已发布的实时值不再被快照覆盖。
+            var key = value.DeviceName + "\u001f" + value.TagName;
+            var gate = _valuePublishGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
             {
-                var batch = requests.Skip(offset).Take(_options.MaxCommandItems).ToList();
-                var values = await _gateway.ReadAsync(batch, cancellationToken).ConfigureAwait(false);
-                foreach (var value in values)
-                {
-                    await PublishValueAsync(value, true, cancellationToken).ConfigureAwait(false);
-                    RememberPublishedValue(value);
-                }
+                token.ThrowIfCancellationRequested();
+                if (_valueSignatures.ContainsKey(key)) return;
+                await PublishValueAsync(value, true, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                RememberPublishedValue(value);
+            }
+            finally
+            {
+                gate.Release();
             }
         }
 
@@ -231,7 +265,7 @@ namespace InduLink.Protocols.Mqtt
                     args.ClientId, payloadLength, _options.MaxCommandPayloadBytes));
                 return;
             }
-            if (!QueueWork(token => HandleCommandAsync(encodedClientId, operation, args.Payload, token)))
+            if (!QueueWork(WorkKind.Command, token => HandleCommandAsync(encodedClientId, operation, args.Payload, token)))
                 _logger.Warn(string.Format("MQTT Tag gateway command rejected because the work queue is full | Client={0} | Limit={1}",
                     args.ClientId, _options.MaxPendingWorkItems));
         }
@@ -292,7 +326,7 @@ namespace InduLink.Protocols.Mqtt
 
         private void GatewayOnValuesChanged(object sender, TagGatewayValuesChangedEventArgs args)
         {
-            if (!QueueWork(async token =>
+            if (!QueueWork(WorkKind.Value, async token =>
             {
                 foreach (var value in args.Values)
                 {
@@ -326,7 +360,7 @@ namespace InduLink.Protocols.Mqtt
 
         private void GatewayOnDeviceStateChanged(object sender, TagGatewayDeviceStateChangedEventArgs args)
         {
-            if (!QueueWork(token => PublishJsonAsync(
+            if (!QueueWork(WorkKind.State, token => PublishJsonAsync(
                 DeviceStateTopic(args.Device.Name),
                 new { type = "deviceState", device = args.Device, timestampUtc = DateTimeOffset.UtcNow },
                 _options.QualityOfService,
@@ -422,10 +456,10 @@ namespace InduLink.Protocols.Mqtt
             return true;
         }
 
-        private bool QueueWork(Func<CancellationToken, Task> action)
+        private bool QueueWork(WorkKind kind, Func<CancellationToken, Task> action)
         {
             var run = _run;
-            return IsRunning && run != null && run.TryQueue(action, _options.MaxPendingWorkItems, _logger);
+            return IsRunning && run != null && run.TryQueue(kind, action, _options.MaxPendingWorkItems, _logger);
         }
 
         private static string NormalizeCorrelationId(string value)
@@ -528,11 +562,15 @@ namespace InduLink.Protocols.Mqtt
             public JToken Value { get; set; }
         }
 
+        private enum WorkKind { Command, Value, State }
+
         private sealed class WorkRun : IDisposable
         {
             private readonly object _sync = new object();
             private readonly ConcurrentDictionary<int, Task> _work = new ConcurrentDictionary<int, Task>();
-            private readonly SemaphoreSlim _concurrency;
+            // 三类工作分别限流和计数，停机时仍统一取消并等待所有任务。
+            private readonly SemaphoreSlim[] _slots;
+            private readonly int[] _pending = new int[3];
             private readonly CancellationTokenSource _stopSource = new CancellationTokenSource();
             private int _nextWorkId;
             private bool _accepting = true;
@@ -540,24 +578,32 @@ namespace InduLink.Protocols.Mqtt
 
             public WorkRun(int maxConcurrency)
             {
-                _concurrency = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+                _slots = new[]
+                {
+                    new SemaphoreSlim(maxConcurrency, maxConcurrency),
+                    new SemaphoreSlim(maxConcurrency, maxConcurrency),
+                    new SemaphoreSlim(1, 1)
+                };
             }
 
             public CancellationToken Token { get { return _stopSource.Token; } }
 
-            public bool TryQueue(Func<CancellationToken, Task> action, int maxPendingWorkItems, IInduLinkLogger logger)
+            public bool TryQueue(WorkKind kind, Func<CancellationToken, Task> action, int maxPendingWorkItems, IInduLinkLogger logger)
             {
                 if (action == null) throw new ArgumentNullException(nameof(action));
                 lock (_sync)
                 {
-                    if (!_accepting || _work.Count >= maxPendingWorkItems) return false;
+                    var index = (int)kind;
+                    if (!_accepting || _pending[index] >= maxPendingWorkItems) return false;
+                    _pending[index]++;
+                    var slots = _slots[index];
                     var id = Interlocked.Increment(ref _nextWorkId);
                     var task = Task.Run(async () =>
                     {
                         var entered = false;
                         try
                         {
-                            await _concurrency.WaitAsync(Token).ConfigureAwait(false);
+                            await slots.WaitAsync(Token).ConfigureAwait(false);
                             entered = true;
                             await action(Token).ConfigureAwait(false);
                         }
@@ -565,12 +611,19 @@ namespace InduLink.Protocols.Mqtt
                         catch (Exception ex) { logger.Error("MQTT Tag gateway background operation failed.", ex); }
                         finally
                         {
-                            if (entered) _concurrency.Release();
+                            if (entered) slots.Release();
                         }
                     });
                     _work[id] = task;
                     _ = task.ContinueWith(
-                        completed => { Task ignored; _work.TryRemove(id, out ignored); },
+                        completed =>
+                        {
+                            lock (_sync)
+                            {
+                                _work.TryRemove(id, out _);
+                                _pending[index]--;
+                            }
+                        },
                         CancellationToken.None,
                         TaskContinuationOptions.ExecuteSynchronously,
                         TaskScheduler.Default);
@@ -596,7 +649,7 @@ namespace InduLink.Protocols.Mqtt
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-                _concurrency.Dispose();
+                foreach (var slots in _slots) slots.Dispose();
                 _stopSource.Dispose();
             }
         }
