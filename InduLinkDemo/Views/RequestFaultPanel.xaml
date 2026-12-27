@@ -1,0 +1,28 @@
+<UserControl x:Class="InduLinkDemo.Views.RequestFaultPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="0,6,0,0">
+        <WrapPanel>
+            <TextBlock Text="延迟 (ms)" VerticalAlignment="Center" />
+            <TextBox x:Name="DelayBox" Text="0" Width="78" Margin="6,0,14,0"/>
+            <TextBlock Text="随机增加 (ms)" VerticalAlignment="Center" />
+            <TextBox x:Name="JitterBox" Text="0" Width="78" Margin="6,0,14,0"/>
+            <TextBlock Text="超时 (%)" VerticalAlignment="Center" />
+            <TextBox x:Name="TimeoutBox" Text="0" Width="65" Margin="6,0,14,0"/>
+            <TextBlock Text="异常 (%)" VerticalAlignment="Center" />
+            <TextBox x:Name="ErrorBox" Text="0" Width="65" Margin="6,0,0,0"/>
+            <TextBlock x:Name="TargetLabel" Margin="12,0,6,0" VerticalAlignment="Center"/>
+            <TextBox x:Name="TargetBox" Width="160" ToolTip="留空关闭。OPC UA 填点位表的完整地址，S7 填 DB1 字节偏移。"/>
+        </WrapPanel>
+        <WrapPanel Margin="0,6,0,0">
+            <TextBlock Text="下一次读取" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Button x:Name="TimeoutButton" Content="超时" Click="Timeout_Click"/>
+            <Button Content="断开连接" Click="Disconnect_Click" Margin="6,0,0,0"/>
+            <Button Content="结果不完整" Click="Short_Click" Margin="6,0,0,0"/>
+            <Button Content="数据异常" Click="Corrupt_Click" Margin="6,0,0,0"/>
+            <Button Content="设备故障" Click="Error_Click" Margin="6,0,0,0"/>
+            <Button x:Name="WriteButton" Content="下一次写入丢确认" Click="Write_Click" Margin="14,0,0,0"/>
+        </WrapPanel>
+        <TextBlock x:Name="HintText" Margin="0,6,0,0" Foreground="#475569" TextWrapping="Wrap"/>
+    </StackPanel>
+</UserControl>

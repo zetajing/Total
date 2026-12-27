@@ -3,62 +3,99 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk", "IndustrialCommSdk\IndustrialCommSdk.csproj", "{4FAF4501-74E0-45BE-B479-79A5ED36C292}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink", "InduLink\InduLink.csproj", "{4FAF4501-74E0-45BE-B479-79A5ED36C292}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommDemo", "IndustrialCommDemo\IndustrialCommDemo.csproj", "{1F122C1E-BA99-43F1-850D-7E0127129085}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLinkDemo", "InduLinkDemo\InduLinkDemo.csproj", "{1F122C1E-BA99-43F1-850D-7E0127129085}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommDemo.Snap7Server", "IndustrialCommDemo.Snap7Server\IndustrialCommDemo.Snap7Server.csproj", "{3C4FAAAB-9E81-4DB4-AE32-47F8E58A9DCB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLinkDemo.Snap7Server", "InduLinkDemo.Snap7Server\InduLinkDemo.Snap7Server.csproj", "{3C4FAAAB-9E81-4DB4-AE32-47F8E58A9DCB}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommMinimal.WinForms", "IndustrialCommMinimal.WinForms\IndustrialCommMinimal.WinForms.csproj", "{A70B5814-25E4-4D9B-BB77-B34A142BDB99}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLinkMinimal.WinForms", "InduLinkMinimal.WinForms\InduLinkMinimal.WinForms.csproj", "{A70B5814-25E4-4D9B-BB77-B34A142BDB99}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Tests", "IndustrialCommSdk.Tests\IndustrialCommSdk.Tests.csproj", "{D3F9F152-F91E-4C01-A2B5-F4D5C7EA3F91}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Tests", "InduLink.Tests\InduLink.Tests.csproj", "{D3F9F152-F91E-4C01-A2B5-F4D5C7EA3F91}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{6FCFA53C-7A3B-4D35-80B7-FF8A19423179}"
 	ProjectSection(SolutionItems) = preProject
 		README.md = README.md
+		S7TriggerRecorder\使用说明.md = S7TriggerRecorder\使用说明.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{5B8B6892-2BA5-4C6D-8A65-7B83872B9D1E}"
 	ProjectSection(SolutionItems) = preProject
+		docs\README.md = docs\README.md
 		docs\architecture.md = docs\architecture.md
 		docs\engineering-notes.md = docs\engineering-notes.md
 		docs\integrations.md = docs\integrations.md
+		docs\protocol-console.md = docs\protocol-console.md
+		docs\protocol-simulators.md = docs\protocol-simulators.md
 		docs\protocols.md = docs\protocols.md
-		docs\README.md = docs\README.md
+		docs\reliability-regressions.md = docs\reliability-regressions.md
+		docs\snap7-server.md = docs\snap7-server.md
 		docs\storage.md = docs\storage.md
 	EndProjectSection
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Abstractions", "IndustrialCommSdk.Abstractions\IndustrialCommSdk.Abstractions.csproj", "{9472CF83-CD65-4CD3-818E-B73CB5F5FD18}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Abstractions", "InduLink.Abstractions\InduLink.Abstractions.csproj", "{9472CF83-CD65-4CD3-818E-B73CB5F5FD18}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Runtime", "IndustrialCommSdk.Runtime\IndustrialCommSdk.Runtime.csproj", "{30F10465-5896-4D89-916C-A7E3CD27929E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Runtime", "InduLink.Runtime\InduLink.Runtime.csproj", "{30F10465-5896-4D89-916C-A7E3CD27929E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Transport", "IndustrialCommSdk.Transport\IndustrialCommSdk.Transport.csproj", "{18549D38-419F-472F-B6A7-23AC0EC8F61E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Transport", "InduLink.Transport\InduLink.Transport.csproj", "{18549D38-419F-472F-B6A7-23AC0EC8F61E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Common", "IndustrialCommSdk.Protocols.Common\IndustrialCommSdk.Protocols.Common.csproj", "{5D9FB42A-D01B-439D-B98A-5EB6E6D66122}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Common", "InduLink.Protocols.Common\InduLink.Protocols.Common.csproj", "{5D9FB42A-D01B-439D-B98A-5EB6E6D66122}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Modbus", "IndustrialCommSdk.Protocols.Modbus\IndustrialCommSdk.Protocols.Modbus.csproj", "{AF7CE17D-2881-4E72-A653-B9564E6CAFA4}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Modbus", "InduLink.Protocols.Modbus\InduLink.Protocols.Modbus.csproj", "{AF7CE17D-2881-4E72-A653-B9564E6CAFA4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.S7", "IndustrialCommSdk.Protocols.S7\IndustrialCommSdk.Protocols.S7.csproj", "{35984A61-E3CD-4C02-AC77-5EE9F64F86B9}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.S7", "InduLink.Protocols.S7\InduLink.Protocols.S7.csproj", "{35984A61-E3CD-4C02-AC77-5EE9F64F86B9}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Mc", "IndustrialCommSdk.Protocols.Mc\IndustrialCommSdk.Protocols.Mc.csproj", "{12814275-AEF0-4382-A10F-AADA30C4FBDF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Mc", "InduLink.Protocols.Mc\InduLink.Protocols.Mc.csproj", "{12814275-AEF0-4382-A10F-AADA30C4FBDF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Ads", "IndustrialCommSdk.Protocols.Ads\IndustrialCommSdk.Protocols.Ads.csproj", "{0C917D90-7B36-4E9F-91AB-2B3AD8E1B8D1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Ads", "InduLink.Protocols.Ads\InduLink.Protocols.Ads.csproj", "{0C917D90-7B36-4E9F-91AB-2B3AD8E1B8D1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.OpcUa", "IndustrialCommSdk.Protocols.OpcUa\IndustrialCommSdk.Protocols.OpcUa.csproj", "{F594DD89-6EA3-45F3-B3AD-5E7A6772974D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.OpcUa", "InduLink.Protocols.OpcUa\InduLink.Protocols.OpcUa.csproj", "{F594DD89-6EA3-45F3-B3AD-5E7A6772974D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Mqtt", "IndustrialCommSdk.Protocols.Mqtt\IndustrialCommSdk.Protocols.Mqtt.csproj", "{6019DAC7-362F-4200-94E8-EE0E1A10F36B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Mqtt", "InduLink.Protocols.Mqtt\InduLink.Protocols.Mqtt.csproj", "{6019DAC7-362F-4200-94E8-EE0E1A10F36B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Protocols.Redis", "IndustrialCommSdk.Protocols.Redis\IndustrialCommSdk.Protocols.Redis.csproj", "{3D802395-28B8-4D06-9634-BFE0E35A768B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Redis", "InduLink.Protocols.Redis\InduLink.Protocols.Redis.csproj", "{3D802395-28B8-4D06-9634-BFE0E35A768B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Mes.Http", "IndustrialCommSdk.Mes.Http\IndustrialCommSdk.Mes.Http.csproj", "{2F51C3AC-0C8F-4F37-955E-0ED25DB04105}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Mes.Http", "InduLink.Mes.Http\InduLink.Mes.Http.csproj", "{2F51C3AC-0C8F-4F37-955E-0ED25DB04105}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Storage", "IndustrialCommSdk.Storage\IndustrialCommSdk.Storage.csproj", "{A2EB7EF7-2676-49CA-A43B-EBF62483DE06}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Storage", "InduLink.Storage\InduLink.Storage.csproj", "{A2EB7EF7-2676-49CA-A43B-EBF62483DE06}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Storage.MySql", "IndustrialCommSdk.Storage.MySql\IndustrialCommSdk.Storage.MySql.csproj", "{8D41ED64-F046-4259-8942-62C2B4F4E210}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Storage.MySql", "InduLink.Storage.MySql\InduLink.Storage.MySql.csproj", "{8D41ED64-F046-4259-8942-62C2B4F4E210}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.Web", "IndustrialCommSdk.Web\IndustrialCommSdk.Web.csproj", "{F48C7322-F794-47F7-A8F6-AB1501AF8400}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Web", "InduLink.Web\InduLink.Web.csproj", "{F48C7322-F794-47F7-A8F6-AB1501AF8400}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IndustrialCommSdk.FileTransfer.Ftp", "IndustrialCommSdk.FileTransfer.Ftp\IndustrialCommSdk.FileTransfer.Ftp.csproj", "{9792D0AB-82ED-4225-8405-3B41AB8C4D75}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.FileTransfer.Ftp", "InduLink.FileTransfer.Ftp\InduLink.FileTransfer.Ftp.csproj", "{9792D0AB-82ED-4225-8405-3B41AB8C4D75}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Ads.Router", "InduLink.Protocols.Ads.Router\InduLink.Protocols.Ads.Router.csproj", "{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.AdsRouter.Host", "InduLink.AdsRouter.Host\InduLink.AdsRouter.Host.csproj", "{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Demo.Tests", "InduLink.Demo.Tests\InduLink.Demo.Tests.csproj", "{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Simulation", "InduLink.Simulation\InduLink.Simulation.csproj", "{5C83D1BE-9ED2-483F-911F-28E8DA42811A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "S7TriggerRecorder", "S7TriggerRecorder\S7TriggerRecorder.csproj", "{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Core", "InduLink.Core\InduLink.Core.csproj", "{8625224F-12AB-47C3-A7CD-AF98C6D09508}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Protocols.Socket", "InduLink.Protocols.Socket\InduLink.Protocols.Socket.csproj", "{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "01 Core", "01 Core", "{6757DA27-1930-46E8-BDC8-CF9259AA342F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "02 Protocols", "02 Protocols", "{8FF09E20-57A8-4CFD-89C3-B99F56C57C72}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "03 Integrations", "03 Integrations", "{32A60119-1ECC-4E85-A924-9C3129207539}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "04 Storage", "04 Storage", "{8611F47D-1ACB-40E5-A068-C707EAFDEFA3}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "05 SDK", "05 SDK", "{D3E8A040-7FAF-49F2-987E-B2942E795B31}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "06 Tools", "06 Tools", "{EA54EBEF-C5C1-4BE0-80BA-25761871D56B}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "07 Simulation", "07 Simulation", "{02829DF8-536E-45A4-AD22-5C942A1279D4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "08 Tests", "08 Tests", "{877DB987-11E2-4AE6-8310-2758785DD595}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "InduLink.Gateway", "InduLink.Gateway\InduLink.Gateway.csproj", "{DE34F22D-DD60-45A1-A990-FB568EC68FA7}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "S7time", "S7time\S7time.csproj", "{ADE64BD4-7DED-4AEE-84F1-A8C5B8682345}"
 EndProject
@@ -324,6 +361,102 @@ Global
 		{9792D0AB-82ED-4225-8405-3B41AB8C4D75}.Release|x64.Build.0 = Release|Any CPU
 		{9792D0AB-82ED-4225-8405-3B41AB8C4D75}.Release|x86.ActiveCfg = Release|Any CPU
 		{9792D0AB-82ED-4225-8405-3B41AB8C4D75}.Release|x86.Build.0 = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|x64.Build.0 = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Debug|x86.Build.0 = Debug|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|x64.ActiveCfg = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|x64.Build.0 = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|x86.ActiveCfg = Release|Any CPU
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1}.Release|x86.Build.0 = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|x64.Build.0 = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Debug|x86.Build.0 = Debug|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|x64.ActiveCfg = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|x64.Build.0 = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|x86.ActiveCfg = Release|Any CPU
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51}.Release|x86.Build.0 = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|x64.Build.0 = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Debug|x86.Build.0 = Debug|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|x64.ActiveCfg = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|x64.Build.0 = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|x86.ActiveCfg = Release|Any CPU
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050}.Release|x86.Build.0 = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|x64.Build.0 = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Debug|x86.Build.0 = Debug|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|x64.ActiveCfg = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|x64.Build.0 = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|x86.ActiveCfg = Release|Any CPU
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A}.Release|x86.Build.0 = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|x64.Build.0 = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Debug|x86.Build.0 = Debug|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x64.ActiveCfg = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x64.Build.0 = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x86.ActiveCfg = Release|Any CPU
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4}.Release|x86.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x64.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Debug|x86.Build.0 = Debug|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x64.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x64.Build.0 = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x86.ActiveCfg = Release|Any CPU
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508}.Release|x86.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x64.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Debug|x86.Build.0 = Debug|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x64.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x64.Build.0 = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x86.ActiveCfg = Release|Any CPU
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE}.Release|x86.Build.0 = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|x64.Build.0 = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Debug|x86.Build.0 = Debug|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|x64.ActiveCfg = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|x64.Build.0 = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|x86.ActiveCfg = Release|Any CPU
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7}.Release|x86.Build.0 = Release|Any CPU
 		{ADE64BD4-7DED-4AEE-84F1-A8C5B8682345}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{ADE64BD4-7DED-4AEE-84F1-A8C5B8682345}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{ADE64BD4-7DED-4AEE-84F1-A8C5B8682345}.Debug|x64.ActiveCfg = Debug|Any CPU
@@ -339,6 +472,37 @@ Global
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{4FAF4501-74E0-45BE-B479-79A5ED36C292} = {D3E8A040-7FAF-49F2-987E-B2942E795B31}
+		{1F122C1E-BA99-43F1-850D-7E0127129085} = {EA54EBEF-C5C1-4BE0-80BA-25761871D56B}
+		{3C4FAAAB-9E81-4DB4-AE32-47F8E58A9DCB} = {02829DF8-536E-45A4-AD22-5C942A1279D4}
+		{A70B5814-25E4-4D9B-BB77-B34A142BDB99} = {EA54EBEF-C5C1-4BE0-80BA-25761871D56B}
+		{D3F9F152-F91E-4C01-A2B5-F4D5C7EA3F91} = {877DB987-11E2-4AE6-8310-2758785DD595}
+		{9472CF83-CD65-4CD3-818E-B73CB5F5FD18} = {6757DA27-1930-46E8-BDC8-CF9259AA342F}
+		{30F10465-5896-4D89-916C-A7E3CD27929E} = {6757DA27-1930-46E8-BDC8-CF9259AA342F}
+		{18549D38-419F-472F-B6A7-23AC0EC8F61E} = {6757DA27-1930-46E8-BDC8-CF9259AA342F}
+		{5D9FB42A-D01B-439D-B98A-5EB6E6D66122} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{AF7CE17D-2881-4E72-A653-B9564E6CAFA4} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{35984A61-E3CD-4C02-AC77-5EE9F64F86B9} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{12814275-AEF0-4382-A10F-AADA30C4FBDF} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{0C917D90-7B36-4E9F-91AB-2B3AD8E1B8D1} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{F594DD89-6EA3-45F3-B3AD-5E7A6772974D} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{6019DAC7-362F-4200-94E8-EE0E1A10F36B} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{3D802395-28B8-4D06-9634-BFE0E35A768B} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{2F51C3AC-0C8F-4F37-955E-0ED25DB04105} = {32A60119-1ECC-4E85-A924-9C3129207539}
+		{A2EB7EF7-2676-49CA-A43B-EBF62483DE06} = {8611F47D-1ACB-40E5-A068-C707EAFDEFA3}
+		{8D41ED64-F046-4259-8942-62C2B4F4E210} = {8611F47D-1ACB-40E5-A068-C707EAFDEFA3}
+		{F48C7322-F794-47F7-A8F6-AB1501AF8400} = {32A60119-1ECC-4E85-A924-9C3129207539}
+		{9792D0AB-82ED-4225-8405-3B41AB8C4D75} = {32A60119-1ECC-4E85-A924-9C3129207539}
+		{5A0E9D1B-8C0A-4D5A-9B3B-2A84CFD7B2F1} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{C3F98E20-4E3D-4C91-9EEB-0C20B9A8DF51} = {EA54EBEF-C5C1-4BE0-80BA-25761871D56B}
+		{8EE3E3C6-05F3-4439-A0DF-B14E9E351050} = {877DB987-11E2-4AE6-8310-2758785DD595}
+		{5C83D1BE-9ED2-483F-911F-28E8DA42811A} = {02829DF8-536E-45A4-AD22-5C942A1279D4}
+		{3DE9C707-68EC-4AC0-818D-6058F94DE5C4} = {EA54EBEF-C5C1-4BE0-80BA-25761871D56B}
+		{8625224F-12AB-47C3-A7CD-AF98C6D09508} = {6757DA27-1930-46E8-BDC8-CF9259AA342F}
+		{334FCB93-FF5D-4ACE-9FDF-39231D8966AE} = {8FF09E20-57A8-4CFD-89C3-B99F56C57C72}
+		{DE34F22D-DD60-45A1-A990-FB568EC68FA7} = {32A60119-1ECC-4E85-A924-9C3129207539}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {70AC9ABF-FD0C-4404-9978-24B1239DE14B}
