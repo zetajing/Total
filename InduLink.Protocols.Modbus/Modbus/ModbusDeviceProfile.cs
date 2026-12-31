@@ -257,7 +257,7 @@ namespace InduLink.Protocols.Modbus
                     }
                 }
 
-                if (normalized == "generic" || normalized == "modbus" || normalized == NormalizeToken(Generic.Key))
+                if (normalized == "generic" || normalized == "modbus")
                     return GetJsonOverrideOrBuiltIn(Generic);
 
                 foreach (var profile in new[] { (IModbusDeviceProfile)InovanceEasyPlc, MitsubishiModbusTcp })

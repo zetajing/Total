@@ -200,18 +200,6 @@ bool running = values.GetByName<bool>("Running");
 - [可靠性、审查结论、验证边界和路线图](docs/engineering-notes.md)
 - [地址大小写、网关写入状态、停止预算与服务端回归](docs/reliability-regressions.md)
 - [S7、Modbus TCP、OPC UA 本地虚拟服务](docs/protocol-simulators.md)
-- [命令行工具与 DSH 项目 Skill](docs/cli.md)
-
-## 命令行与 AI Skill
-
-`InduLink.Cli` 按 `devices.json` 和点位名称查看设备、读取实时值，默认只读；写入需显式 `--enable-writes` 且点位 `writable: true`。仓库内置 DSH 项目 skill（`.dsh/skills/indulink`），DSH 会自动发现并指导 AI 使用 CLI、遵守写入安全边界和仓库开发规范。
-
-```powershell
-dotnet build InduLink.Cli/InduLink.Cli.csproj -c Release
-dotnet InduLink.Cli/bin/Release/net8.0/InduLink.Cli.dll devices --config Config/devices.json --json
-```
-
-完整命令、配置示例和退出码见[命令行工具与项目 Skill](docs/cli.md)。
 
 ## 示例程序
 

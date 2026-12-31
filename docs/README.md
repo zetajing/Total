@@ -25,7 +25,6 @@
 | 接入 MES、HTTP、MQTT Broker、WebSocket、FTP | [集成能力](integrations.md) |
 | 在没有实体 PLC 时验证 S7 Demo | [Snap7Server 本地虚拟 PLC](snap7-server.md) |
 | 启动 Modbus TCP / OPC UA 虚拟服务并编辑点位 | [本地虚拟协议服务](protocol-simulators.md) |
-| 通过命令行或 DSH skill 查看/读写设备点位 | [命令行工具与项目 Skill](cli.md) |
 
 ## 维护项目
 
