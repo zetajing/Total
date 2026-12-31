@@ -98,6 +98,46 @@ namespace InduLink.Storage
             return records;
         }
 
+        private async Task BulkInsertAsync(SqlConnection connection, SqlTransaction transaction,
+            IEnumerable<InduLinkDataRecord> records, CancellationToken token)
+        {
+            // 每次只构造一块数据，所有块共用调用方事务，保留约束、触发器和显式 NULL。
+            const int chunkSize = 512;
+            using var table = new DataTable { Locale = CultureInfo.InvariantCulture };
+            table.Columns.Add("Protocol", typeof(string));
+            table.Columns.Add("DeviceId", typeof(string));
+            table.Columns.Add("Address", typeof(string));
+            table.Columns.Add("DataType", typeof(string));
+            table.Columns.Add("ValueText", typeof(string));
+            table.Columns.Add("RawData", typeof(byte[]));
+            table.Columns.Add("Quality", typeof(string));
+            table.Columns.Add("Timestamp", typeof(DateTimeOffset));
+            table.Columns.Add("ErrorMessage", typeof(string));
+            using var copy = new SqlBulkCopy(connection,
+                SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.FireTriggers | SqlBulkCopyOptions.KeepNulls,
+                transaction)
+            {
+                DestinationTableName = _table.QuotedName,
+                BulkCopyTimeout = _options.CommandTimeoutSeconds
+            };
+            foreach (DataColumn column in table.Columns)
+                copy.ColumnMappings.Add(column.ColumnName, column.ColumnName);
+
+            foreach (var record in records)
+            {
+                token.ThrowIfCancellationRequested();
+                ArgumentNullException.ThrowIfNull(record);
+                table.Rows.Add(record.Protocol.ToString(), record.DeviceId ?? string.Empty, record.Address ?? string.Empty,
+                    record.DataType.ToString(), record.ValueText, record.RawData, record.Quality.ToString(),
+                    record.Timestamp, record.ErrorMessage);
+                if (table.Rows.Count < chunkSize) continue;
+                await copy.WriteToServerAsync(table, token).ConfigureAwait(false);
+                table.Clear();
+            }
+            if (table.Rows.Count > 0)
+                await copy.WriteToServerAsync(table, token).ConfigureAwait(false);
+        }
+
         private SqlCommand CreateInsertCommand(SqlConnection connection, SqlTransaction transaction, string sql)
         {
             var command = new SqlCommand(sql, connection, transaction)

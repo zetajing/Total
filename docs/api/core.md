@@ -2,7 +2,7 @@
 
 [十批手册目录](README.md) · [完整程序与调用环境](../sdk-recipes.md#单点和批量读取) · [异常处理](troubleshooting.md)
 
-引用 `InduLink.Core`。下面按声明类型列出 182 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
+引用 `InduLink.Core`。下面按声明类型列出 183 个公开方法和构造函数，重载分别展示。继承的操作见[公共客户端](core.md#indulinkclientbase)和[快捷方法](core.md#indulinkclientquickextensions)。
 
 先引入所在命名空间。直接调用行使用参数表里的变量和已有实例 target，泛型 T 换成对应类型。展开代码可复制到单独的 .cs 文件，按示例方法签名传入实参。示例显式传入可选参数，直接调用 SDK 时可按签名省略。
 
@@ -4806,6 +4806,36 @@ public static class PollingSchedulerExample129
         InduLink.Diagnostics.IInduLinkLogger logger)
     {
         return new InduLink.Runtime.Polling.PollingScheduler(logger);
+    }
+}
+```
+
+</details>
+
+### PollingScheduler 构造函数 · 129a
+
+`PollingScheduler(IInduLinkLogger logger, TimeProvider timeProvider)` · [源码](../../InduLink.Core/Polling/PollingScheduler.cs#L38)
+
+| 参数 | 类型 | 用法 |
+| --- | --- | --- |
+| `logger` | `InduLink.Diagnostics.IInduLinkLogger` | 日志对象，可传 null |
+| `timeProvider` | `System.TimeProvider` | 用单调时间计算间隔，用 UTC 标记事件。默认时钟可传入 TimeProvider.System |
+
+**返回**　返回新建的 `InduLink.Runtime.Polling.PollingScheduler` 实例。
+
+**直接调用**　`var result = new PollingScheduler(logger, timeProvider);`
+
+<details>
+<summary>展开可独立编译的 C# 调用示例</summary>
+
+```csharp
+public static class PollingSchedulerExample129a
+{
+    public static InduLink.Runtime.Polling.PollingScheduler CreatePollingScheduler(
+        InduLink.Diagnostics.IInduLinkLogger logger,
+        System.TimeProvider timeProvider)
+    {
+        return new InduLink.Runtime.Polling.PollingScheduler(logger, timeProvider);
     }
 }
 ```

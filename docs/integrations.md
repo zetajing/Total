@@ -131,6 +131,22 @@ MQTT 客户端支持连接超时、KeepAlive、遗嘱、持久/清理会话、TL
 
 写入命令在 item 中增加 `value`。认证成功不代表拥有任意 PLC 写权限，网关仍逐项执行全局写开关和 `writable` 检查。
 
+### MQTT 队列与写入去重
+
+命令、点位变化和设备状态各有独立的有界队列。`MaxPendingWorkItems` 默认每类 256，包含执行中的任务。命令和点位各有 `MaxConcurrentCommands` 个消费者（默认 4 个），状态按顺序单独发送。队列满时拒收新任务并记录警告。停机时取消执行中的任务，未执行的任务不会带到下次启动。
+
+在 `MqttTagGatewayOptions` 中将 `EnableCommandDeduplication` 设为 `true` 可启用写入去重。默认关闭。启用后每次新写入都要提供唯一的 `correlationId`，重试同一笔写入时保持编号、点位顺序和值不变。
+
+| 情况 | 返回结果 |
+| --- | --- |
+| 同一客户端重复提交相同编号、相同内容 | 等待执行中的写入或复用原响应，包括原有逐项状态 |
+| 同一编号但内容不同 | `correlation_conflict`，不执行 |
+| 缺少请求编号 | `missing_correlation_id`，不执行 |
+| 缓存已满且没有过期项 | `command_cache_full`，拒绝新写入，仍可查询已有结果 |
+| 底层写入抛出异常，结果无法确认 | `write_uncertain`，先核实设备状态 |
+
+`MaxCachedCommands` 默认 10000，包含执行中的写入。`CommandCacheDuration` 默认从写入完成起计 5 分钟。缓存仅属于当前桥接实例，过期、重建实例或进程重启后可能再次执行。重要业务应在接收端持久化业务编号和执行结果。读取命令不参与去重。
+
 ## HTTP/HTTPS 与 WebAPI
 
 `InduLink.Web.Http.IHttpApiClient` 支持 GET、POST、PUT、PATCH、DELETE 及其他 `HttpMethod`，可发送 JSON、文本或二进制，支持自定义 Header、取消、超时和响应大小上限。

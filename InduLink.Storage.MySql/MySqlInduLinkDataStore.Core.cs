@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Storage;
@@ -68,22 +69,44 @@ namespace InduLink.Storage.MySql
                 CultureInfo.InvariantCulture,
                 @"INSERT INTO {0}
 (`Protocol`, `DeviceId`, `Address`, `DataType`, `ValueText`, `RawData`, `Quality`, `TimestampUtc`, `TimestampOffsetMinutes`, `ErrorMessage`)
-VALUES
-(@Protocol, @DeviceId, @Address, @DataType, @ValueText, @RawData, @Quality, @TimestampUtc, @TimestampOffsetMinutes, @ErrorMessage);",
+VALUES ",
                 _table.QuotedName);
 
             using (var connection = new MySqlConnection(_options.ConnectionString))
             {
                 await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
                 using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
-                using (var command = CreateInsertCommand(connection, transaction, sql))
+                using (var command = new MySqlCommand { Connection = connection, Transaction = transaction,
+                    CommandTimeout = _options.CommandTimeoutSeconds })
                 {
                     try
                     {
+                        var statement = new StringBuilder(sql);
+                        var rows = 0;
+                        long estimatedBytes = 0;
                         foreach (var record in records)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            SetParameterValues(command, record);
+                            ArgumentNullException.ThrowIfNull(record);
+                            // 限制多行语句的行数和估算载荷，大字段单独发送。所有语句仍共用一个事务。
+                            long bytes = 256 + 2L * (record.RawData?.Length ?? 0)
+                                + 4L * ((long)(record.ValueText?.Length ?? 0) + (record.ErrorMessage?.Length ?? 0)
+                                    + (record.DeviceId?.Length ?? 0) + (record.Address?.Length ?? 0));
+                            if (rows > 0 && (rows >= 128 || estimatedBytes + bytes > 1024 * 1024))
+                            {
+                                command.CommandText = statement.ToString();
+                                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                                command.Parameters.Clear();
+                                statement.Length = sql.Length;
+                                rows = 0;
+                                estimatedBytes = 0;
+                            }
+                            AppendInsertRow(statement, command, rows++, record);
+                            estimatedBytes += bytes;
+                        }
+                        if (rows > 0)
+                        {
+                            command.CommandText = statement.ToString();
                             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                         }
 

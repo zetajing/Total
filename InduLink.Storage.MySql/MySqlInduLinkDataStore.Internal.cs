@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
@@ -132,38 +133,28 @@ namespace InduLink.Storage.MySql
             return records;
         }
 
-        private MySqlCommand CreateInsertCommand(MySqlConnection connection, MySqlTransaction transaction, string sql)
+        private static void AppendInsertRow(StringBuilder sql, MySqlCommand command, int row, InduLinkDataRecord record)
         {
-            var command = new MySqlCommand(sql, connection, transaction)
-            {
-                CommandTimeout = _options.CommandTimeoutSeconds,
-            };
-            command.Parameters.Add("@Protocol", MySqlDbType.VarChar, 32);
-            command.Parameters.Add("@DeviceId", MySqlDbType.VarChar, 128);
-            command.Parameters.Add("@Address", MySqlDbType.VarChar, 128);
-            command.Parameters.Add("@DataType", MySqlDbType.VarChar, 32);
-            command.Parameters.Add("@ValueText", MySqlDbType.LongText);
-            command.Parameters.Add("@RawData", MySqlDbType.LongBlob);
-            command.Parameters.Add("@Quality", MySqlDbType.VarChar, 32);
-            command.Parameters.Add("@TimestampUtc", MySqlDbType.DateTime);
-            command.Parameters.Add("@TimestampOffsetMinutes", MySqlDbType.Int16);
-            command.Parameters.Add("@ErrorMessage", MySqlDbType.VarChar, 2048);
-            return command;
-        }
+            var suffix = row.ToString(CultureInfo.InvariantCulture);
+            sql.Append(row == 0 ? "(" : ",(");
+            Add("@Protocol", MySqlDbType.VarChar, record.Protocol.ToString(), 32);
+            Add("@DeviceId", MySqlDbType.VarChar, record.DeviceId ?? string.Empty, 128);
+            Add("@Address", MySqlDbType.VarChar, record.Address ?? string.Empty, 128);
+            Add("@DataType", MySqlDbType.VarChar, record.DataType.ToString(), 32);
+            Add("@ValueText", MySqlDbType.LongText, record.ValueText);
+            Add("@RawData", MySqlDbType.LongBlob, record.RawData);
+            Add("@Quality", MySqlDbType.VarChar, record.Quality.ToString(), 32);
+            Add("@TimestampUtc", MySqlDbType.DateTime, ToDatabaseUtc(record.Timestamp));
+            Add("@TimestampOffsetMinutes", MySqlDbType.Int16, checked((short)record.Timestamp.Offset.TotalMinutes));
+            Add("@ErrorMessage", MySqlDbType.VarChar, record.ErrorMessage, 2048);
+            sql[^1] = ')';
 
-        private static void SetParameterValues(MySqlCommand command, InduLinkDataRecord record)
-        {
-            if (record == null) throw new ArgumentNullException(nameof(record));
-            command.Parameters["@Protocol"].Value = record.Protocol.ToString();
-            command.Parameters["@DeviceId"].Value = record.DeviceId ?? string.Empty;
-            command.Parameters["@Address"].Value = record.Address ?? string.Empty;
-            command.Parameters["@DataType"].Value = record.DataType.ToString();
-            command.Parameters["@ValueText"].Value = (object)record.ValueText ?? DBNull.Value;
-            command.Parameters["@RawData"].Value = (object)record.RawData ?? DBNull.Value;
-            command.Parameters["@Quality"].Value = record.Quality.ToString();
-            command.Parameters["@TimestampUtc"].Value = ToDatabaseUtc(record.Timestamp);
-            command.Parameters["@TimestampOffsetMinutes"].Value = checked((short)record.Timestamp.Offset.TotalMinutes);
-            command.Parameters["@ErrorMessage"].Value = (object)record.ErrorMessage ?? DBNull.Value;
+            void Add(string prefix, MySqlDbType type, object value, int size = 0)
+            {
+                var name = prefix + suffix;
+                sql.Append(name).Append(',');
+                command.Parameters.Add(name, type, size).Value = value ?? DBNull.Value;
+            }
         }
 
         internal sealed class MySqlTableIdentifier

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.SqlClient;
 using System.IO;
+using System.Linq;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using InduLink.Abstractions;
@@ -35,20 +37,68 @@ namespace InduLink.Tests
 
         [TestCase("mysql")]
         [TestCase("sqlserver")]
+        public async Task BulkWritesPreserveColumnsAcrossChunks(string provider)
+        {
+            await using var fixture = await DatabaseFixture.CreateAsync(provider);
+            var records = Enumerable.Range(0, 515).Select(i =>
+            {
+                var row = Record();
+                row.Address = "D" + i;
+                row.ValueText = i % 2 == 0 ? null : "温度' " + i;
+                row.RawData = i % 3 == 0 ? null : BitConverter.GetBytes(i);
+                row.ErrorMessage = i == 513 ? "测试" : null;
+                return row;
+            }).ToArray();
+            await fixture.Store.WriteAsync(records, CancellationToken.None);
+            var rows = await fixture.Store.QueryAsync(new HistoryQueryFilter { MaxRows = 600 }, CancellationToken.None);
+            Assert.AreEqual(records.Length, rows.Count);
+            foreach (var row in rows)
+            {
+                var expected = records[int.Parse(row.Address.Substring(1))];
+                Assert.AreEqual(expected.ValueText, row.ValueText);
+                Assert.AreEqual(expected.RawData, row.RawData);
+                Assert.AreEqual(expected.Timestamp, row.Timestamp);
+                Assert.AreEqual(expected.Timestamp.Offset, row.Timestamp.Offset);
+                Assert.AreEqual(expected.ErrorMessage, row.ErrorMessage);
+            }
+        }
+
+        [TestCase("mysql")]
+        [TestCase("sqlserver")]
+        [Explicit("在隔离测试库中比较单条提交与批量写入吞吐量")]
+        public async Task MeasureHistoryWriteThroughput(string provider)
+        {
+            await using var fixture = await DatabaseFixture.CreateAsync(provider);
+            const int count = 1000;
+            foreach (int size in new[] { 1, 100, 500 })
+            {
+                var rows = Enumerable.Range(0, size).Select(_ => Record()).ToArray();
+                await fixture.Store.WriteAsync(rows, CancellationToken.None);
+                var timer = Stopwatch.StartNew();
+                for (int i = 0; i < count; i += size)
+                    await fixture.Store.WriteAsync(rows, CancellationToken.None);
+                timer.Stop();
+                TestContext.Progress.WriteLine($"{provider} batch={size} rows/s={count / timer.Elapsed.TotalSeconds:F0}");
+            }
+        }
+
+        [TestCase("mysql")]
+        [TestCase("sqlserver")]
         public async Task BatchFailureRollsBackPreviouslyInsertedRows(string provider)
         {
             await using var fixture = await DatabaseFixture.CreateAsync(provider);
-            Assert.CatchAsync<Exception>(() => fixture.Store.WriteAsync(new[] { Record(), null }, CancellationToken.None));
+            var records = Enumerable.Repeat(Record(), 514).Append(null).ToArray();
+            Assert.ThrowsAsync<ArgumentNullException>(() => fixture.Store.WriteAsync(records, CancellationToken.None));
             Assert.That(await fixture.Store.QueryAsync(new HistoryQueryFilter(), CancellationToken.None), Is.Empty);
         }
 
         [TestCase("mysql")]
         [TestCase("sqlserver")]
-        public async Task CancellationAfterFirstInsertRollsBackAndStoreRemainsUsable(string provider)
+        public async Task CancellationAfterFirstChunkRollsBackAndStoreRemainsUsable(string provider)
         {
             await using var fixture = await DatabaseFixture.CreateAsync(provider);
             using var cancellation = new CancellationTokenSource();
-            Assert.CatchAsync<OperationCanceledException>(() => fixture.Store.WriteAsync(new CancelAfterFirstRecord(cancellation), cancellation.Token));
+            Assert.CatchAsync<OperationCanceledException>(() => fixture.Store.WriteAsync(new CancelAfterFirstChunk(cancellation), cancellation.Token));
             Assert.That(await fixture.Store.QueryAsync(new HistoryQueryFilter(), CancellationToken.None), Is.Empty);
             await fixture.Store.WriteAsync(new[] { Record() }, CancellationToken.None);
             Assert.That((await fixture.Store.QueryAsync(new HistoryQueryFilter(), CancellationToken.None)).Count, Is.EqualTo(1));
@@ -61,12 +111,17 @@ namespace InduLink.Tests
             Timestamp = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(8)).AddTicks(1234560),
         };
 
-        private sealed class CancelAfterFirstRecord : IReadOnlyCollection<InduLinkDataRecord>
+        private sealed class CancelAfterFirstChunk : IReadOnlyCollection<InduLinkDataRecord>
         {
             private readonly CancellationTokenSource _cancellation;
-            public CancelAfterFirstRecord(CancellationTokenSource cancellation) { _cancellation = cancellation; }
-            public int Count => 2;
-            public IEnumerator<InduLinkDataRecord> GetEnumerator() { yield return Record(); _cancellation.Cancel(); yield return Record(); }
+            public CancelAfterFirstChunk(CancellationTokenSource cancellation) { _cancellation = cancellation; }
+            public int Count => 515;
+            public IEnumerator<InduLinkDataRecord> GetEnumerator()
+            {
+                for (int i = 0; i < 514; i++) yield return Record();
+                _cancellation.Cancel();
+                yield return Record();
+            }
             System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
 

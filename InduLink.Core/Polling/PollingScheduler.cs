@@ -28,12 +28,17 @@ namespace InduLink.Runtime.Polling
             new ConcurrentDictionary<DeviceWorker, byte>();
 
         private readonly IInduLinkLogger _logger;
+        private readonly TimeProvider _clock;
         private readonly object _lifecycleSync = new object();
         private int _disposed;
 
         public PollingScheduler(IInduLinkLogger logger = null)
+            : this(logger, TimeProvider.System) { }
+
+        public PollingScheduler(IInduLinkLogger logger, TimeProvider timeProvider)
         {
             _logger = logger ?? NullInduLinkLogger.Instance;
+            _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         }
 
         public Task<string> SubscribeAsync(
@@ -80,7 +85,7 @@ namespace InduLink.Runtime.Polling
 
                         var worker = _workers.GetOrAdd(
                             client.DeviceId,
-                            _ => new DeviceWorker(client, capabilities, _logger, RemoveStoppedWorker));
+                            _ => new DeviceWorker(client, capabilities, _logger, RemoveStoppedWorker, _clock));
 
                         if (worker.TryAdd(client, registration))
                         {

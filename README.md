@@ -15,7 +15,7 @@
 | 在现有项目中引用 DLL | **[下载 DLL.zip](https://github.com/zetajing/Total/releases/latest/download/DLL.zip)** | 解压后按[导入说明](tools/DLL-README.md)引用所需模块的 `InduLink.props`。 |
 | 运行或修改 WinForms 示例 | **[下载 WinForms.zip](https://github.com/zetajing/Total/releases/latest/download/WinForms.zip)** | 含 25 个独立示例包、项目源码、依赖 DLL、已编译的 EXE 和中文手册。参见[示例选择表](samples/README.md)。 |
 | 按场景学习通信开发 | **[中文使用手册](docs/api/device-guide/README.md)** | 覆盖 PLC 监控、边沿事件、原生订阅、串口、诊断、多设备、WebSocket 和 MQTT。另见 [TCP 双端联调](docs/api/tcp-messages.md)。 |
-| 查询方法和复制代码 | **[完整 API 手册](docs/api/README.md)** | 按程序集查找 741 个公开方法及构造函数的签名、参数和示例。 |
+| 查询方法和复制代码 | **[完整 API 手册](docs/api/README.md)** | 按程序集查找 742 个公开方法及构造函数的签名、参数和示例。 |
 
 **首次运行**　解压 WinForms.zip，再解压选中的示例包。在 Windows x64 上安装 .NET 8 桌面运行时，启动 `bin/Release/net8.0-windows` 下的 EXE。修改源码可打开包内的 `.csproj`，或克隆仓库后打开 [InduLink.Samples.sln](samples/InduLink.Samples.sln)。
 

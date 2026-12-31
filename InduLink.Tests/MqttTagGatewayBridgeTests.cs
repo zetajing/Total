@@ -158,6 +158,122 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task ValueComparisonDetectsArrayChangesAndQualityChanges()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions { MaxConcurrentCommands = 1 });
+            await bridge.StartAsync(CancellationToken.None);
+            var bytes = new byte[] { 1, 2 };
+            int Sent() => broker.Publications.Count(p => p.Topic.EndsWith("/tags/Bytes"));
+            gateway.RaiseBytes(bytes, QualityStatus.Good);
+            await WaitUntilAsync(() => Sent() == 1);
+            gateway.RaiseBytes(new byte[] { 1, 2 }, QualityStatus.Good);
+            bytes[1] = 3;
+            gateway.RaiseBytes(bytes, QualityStatus.Good);
+            gateway.RaiseBytes(bytes, QualityStatus.Bad);
+            gateway.RaiseBatch(("Done", 1));
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/tags/Done")));
+            Assert.AreEqual(3, Sent());
+            Assert.IsTrue(broker.Publications.Any(p => p.Topic.EndsWith("/tags/Bytes") && p.Text.Contains("bad")));
+        }
+
+        [Test]
+        public async Task StopDiscardsQueuedWritesAndRestartUsesNewWorkers()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway { WriteDelay = Task.Delay(Timeout.Infinite) };
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions
+            {
+                MaxConcurrentCommands = 1, MaxPendingWorkItems = 2
+            });
+            await bridge.StartAsync(CancellationToken.None);
+            const string topic = "industrial/v1/requests/a/write";
+            broker.RaiseMessage("a", topic, Command("active"));
+            await WaitUntilAsync(() => gateway.WriteCallCount == 1);
+            broker.RaiseMessage("a", topic, Command("queued"));
+            await bridge.StopAsync(CancellationToken.None);
+            Assert.AreEqual(1, gateway.WriteCallCount);
+            gateway.WriteDelay = Task.CompletedTask;
+            await bridge.StartAsync(CancellationToken.None);
+            broker.RaiseMessage("a", topic, Command("new"));
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/new")));
+            Assert.AreEqual(2, gateway.WriteCallCount);
+        }
+
+        [Test]
+        public async Task ConcurrentDuplicateWritesShareResultAndRejectConflictingPayload()
+        {
+            var broker = new FakeBroker();
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gateway = new FakeTagGateway { WriteDelay = release.Task };
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions
+            {
+                EnableCommandDeduplication = true, MaxCachedCommands = 1
+            });
+            await bridge.StartAsync(CancellationToken.None);
+            const string topic = "industrial/v1/requests/a/write";
+            const string response = "industrial/v1/responses/a/id";
+            const string command = @"{""correlationId"":""id"",""items"":[{""device"":""plc"",""tag"":""Value"",""value"":5}]}";
+            try
+            {
+                broker.RaiseMessage("a", topic, command);
+                await WaitUntilAsync(() => gateway.WriteCallCount == 1);
+                broker.RaiseMessage("a", topic, command);
+                broker.RaiseMessage("a", topic, command.Replace("5", "6"));
+                broker.RaiseMessage("a", topic, command.Replace("id", "other"));
+                await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic == response && p.Text.Contains("correlation_conflict"))
+                    && broker.Publications.Any(p => p.Topic.EndsWith("/other") && p.Text.Contains("command_cache_full")));
+                Assert.AreEqual(1, gateway.WriteCallCount);
+            }
+            finally { release.TrySetResult(); }
+
+            await WaitUntilAsync(() => broker.Publications.Count(p => p.Topic == response && p.Text.Contains("writeResult")) == 2);
+            broker.RaiseMessage("a", topic, command);
+            await WaitUntilAsync(() => broker.Publications.Count(p => p.Topic == response && p.Text.Contains("writeResult")) == 3);
+            Assert.AreEqual(1, gateway.WriteCallCount);
+            Assert.AreEqual(1, broker.Publications.Where(p => p.Topic == response && p.Text.Contains("writeResult"))
+                .Select(p => p.Text).Distinct().Count());
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task WriteDeduplicationIsOptionalAndScopedToClient(bool enabled)
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway,
+                new MqttTagGatewayOptions { EnableCommandDeduplication = enabled });
+            await bridge.StartAsync(CancellationToken.None);
+            foreach (var client in new[] { "a", "a", "b" })
+                broker.RaiseMessage(client, $"industrial/v1/requests/{client}/write", Command("same"));
+            await WaitUntilAsync(() => broker.Publications.Count(p => p.Topic.EndsWith("/same")) == 3);
+            Assert.AreEqual(enabled ? 2 : 3, gateway.WriteCallCount);
+        }
+
+        [Test]
+        public async Task ExpiredResultReleasesCacheSlotAndMissingIdIsRejected()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway, new MqttTagGatewayOptions
+            {
+                EnableCommandDeduplication = true, MaxCachedCommands = 1, CommandCacheDuration = TimeSpan.FromMilliseconds(25)
+            });
+            await bridge.StartAsync(CancellationToken.None);
+            const string topic = "industrial/v1/requests/a/write";
+            broker.RaiseMessage("a", topic, Command(""));
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Text.Contains("missing_correlation_id")));
+            Assert.AreEqual(0, gateway.WriteCallCount);
+            broker.RaiseMessage("a", topic, Command("first"));
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/first")));
+            await Task.Delay(60);
+            broker.RaiseMessage("a", topic, Command("second"));
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/second") && p.Text.Contains("writeResult")));
+            Assert.AreEqual(2, gateway.WriteCallCount);
+        }
+
+        [Test]
         public async Task HeartbeatResumesAfterTransientPublishFailure()
         {
             var broker = new FakeBroker();
@@ -421,6 +537,7 @@ namespace InduLink.Tests
             public string Topic { get; }
             public byte[] Payload { get; }
             public bool Retain { get; }
+            public string Text => Encoding.UTF8.GetString(Payload);
             public int Value => (int)JObject.Parse(Encoding.UTF8.GetString(Payload))["item"]["value"];
         }
 
@@ -442,6 +559,7 @@ namespace InduLink.Tests
                 return new[] { new TagGatewayTag("Value", DataType.Int16, 1, false, null) };
             }
             public Task ReadDelay { get; set; } = Task.CompletedTask;
+            public Task WriteDelay { get; set; } = Task.CompletedTask;
             public void RaiseState() => DeviceStateChanged?.Invoke(this, new TagGatewayDeviceStateChangedEventArgs(Devices[0]));
 
             public async Task<IReadOnlyList<TagGatewayValue>> ReadAsync(IReadOnlyCollection<TagGatewayReadItem> items, CancellationToken cancellationToken = default)
@@ -450,11 +568,11 @@ namespace InduLink.Tests
                 if (items.Any(item => item.DeviceName == "plc")) await ReadDelay.WaitAsync(cancellationToken);
                 return items.Select(item => Value(7, item.DeviceName)).ToList();
             }
-            public Task<IReadOnlyList<TagGatewayWriteResult>> WriteAsync(IReadOnlyCollection<TagGatewayWriteItem> items, CancellationToken cancellationToken = default)
+            public async Task<IReadOnlyList<TagGatewayWriteResult>> WriteAsync(IReadOnlyCollection<TagGatewayWriteItem> items, CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref _writeCallCount);
-                return Task.FromResult((IReadOnlyList<TagGatewayWriteResult>)items.Select(item =>
-                    TagGatewayWriteResult.Success(item.DeviceName, item.TagName)).ToList());
+                await WriteDelay.WaitAsync(cancellationToken);
+                return items.Select(item => TagGatewayWriteResult.Success(item.DeviceName, item.TagName)).ToList();
             }
             public Task<TagGatewayValue> ReadAddressAsync(TagGatewayRawReadItem item, CancellationToken cancellationToken = default)
             {
@@ -463,6 +581,11 @@ namespace InduLink.Tests
             public void RaiseValue(short value)
             {
                 ValuesChanged?.Invoke(this, new TagGatewayValuesChangedEventArgs(new[] { Value(value) }, DateTimeOffset.UtcNow));
+            }
+            public void RaiseBytes(byte[] bytes, QualityStatus quality)
+            {
+                var item = new TagGatewayValue("plc", "Bytes", DataType.ByteArray, bytes, quality, DateTimeOffset.UtcNow, null, null);
+                ValuesChanged?.Invoke(this, new TagGatewayValuesChangedEventArgs(new[] { item }, DateTimeOffset.UtcNow));
             }
             public void RaiseBatch(params (string Tag, short Number)[] items)
             {

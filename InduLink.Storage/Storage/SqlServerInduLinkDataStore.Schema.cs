@@ -78,6 +78,7 @@ END;",
         {
             if (records == null) throw new ArgumentNullException(nameof(records));
             if (records.Count == 0) return;
+            cancellationToken.ThrowIfCancellationRequested();
 
             // 只有经过校验并引用的表名需要拼接；每一条设备数据都使用 SQL 参数传入。
             // 绝不能直接把 DeviceId、Address 或 ValueText 拼进 SQL，否则会产生 SQL 注入风险。
@@ -95,19 +96,21 @@ VALUES
 
                 // 一个批次使用一个事务：要么整批成功，要么整批回滚，避免只写入一半。
                 using (var transaction = connection.BeginTransaction())
-                using (var command = CreateInsertCommand(connection, transaction, sql))
                 {
                     try
                     {
-                        foreach (var record in records)
+                        if (records.Count == 1)
                         {
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            // 复用同一个 SqlCommand 和参数对象，只替换 Value，减少循环内对象分配。
-                            SetParameterValues(command, record);
+                            using var command = CreateInsertCommand(connection, transaction, sql);
+                            SetParameterValues(command, records.Single());
                             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                         }
+                        else
+                        {
+                            await BulkInsertAsync(connection, transaction, records, cancellationToken).ConfigureAwait(false);
+                        }
 
+                        cancellationToken.ThrowIfCancellationRequested();
                         transaction.Commit();
                     }
                     catch

@@ -180,6 +180,20 @@ using (var queryStore = new MySqlInduLinkDataStore(options))
 }
 ```
 
+## 1.2.0 批量写入与队列容量
+
+SQL Server 单条写入使用参数化命令，多条使用 `SqlBulkCopy`，每块最多 512 行。MySQL 每条参数化语句最多 128 行，估算载荷超过 1 MiB 时分块，单条超大记录仍受服务器限制。一次 `WriteAsync` 内的分块共用同一个事务。使用自定义触发器时，请确认触发器能处理一次插入多行。
+
+记录器的 `BatchSize` 限制每次调用存储的行数。超过上限的采集批次会按顺序拆成多次独立提交。`QueueCapacity` 默认限制为 1000 个排队批次，新增的 `MaxQueuedRecords` 默认限制为 50000 条。任一上限不足以接收整个新批次时，`TryRecord` 返回 false 并累加 `DroppedRecordCount`。单次采集条数不得超过记录上限。
+
+用 `GetSnapshot().QueuedRecordCount` 查看等待写入的记录数，包括预留中的记录和拆分后的剩余部分，不含已经交给数据库的记录。按峰值每秒入队条数乘以预计阻塞秒数估算容量，再根据原始字节大小和可用内存调整。
+
+要比较批量写入吞吐量，请在隔离测试库设置 `INDULINK_TEST_SQLSERVER` 或 `INDULINK_TEST_MYSQL`。测试将创建带随机名称的表，分别以 1、100、500 条为一批，每组预热后写入 1000 条，完成后删除测试表。以下为 SQL Server 示例，使用 MySQL 时把筛选条件中的 `sqlserver` 改成 `mysql`。
+
+```powershell
+dotnet test InduLink.Tests -c Release --filter 'FullyQualifiedName~MeasureHistoryWriteThroughput&Name~sqlserver' --logger "console;verbosity=normal"
+```
+
 ## 现场边界
 
 历史库是旁路记录，不是实时控制链路；数据库连接失败不应阻塞 PLC 读写。SQL Server/MySQL 的真实服务器建表、事务回滚、时区往返和取消行为需要在目标环境单独做集成验证，默认离线测试不能替代现场验收。

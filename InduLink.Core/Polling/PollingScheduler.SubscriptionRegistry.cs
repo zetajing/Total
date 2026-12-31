@@ -18,62 +18,29 @@ namespace InduLink.Runtime.Polling
     /// </summary>
     /// <summary>订阅状态、调度时间和变更比较。</summary>
     public sealed partial class PollingScheduler : IPollingScheduler
-    {        private sealed class SubscriptionRegistration
+    {
+        private sealed class SubscriptionRegistration
         {
             private readonly object _sync = new object();
             private string _lastFingerprint;
-            private DateTimeOffset _nextDueUtc;
+            // 调度字段只由所属设备的轮询循环读写。
+            public long NextDueTicks { get; private set; } = -1;
 
             public SubscriptionRegistration(SubscriptionRequest request, EventHandler<SubscriptionEvent> handler)
             {
                 Request = request;
                 Handler = handler;
-                _nextDueUtc = DateTimeOffset.UtcNow;
             }
 
             public SubscriptionRequest Request { get; private set; }
             public EventHandler<SubscriptionEvent> Handler { get; private set; }
 
-            public bool IsDue(DateTimeOffset now)
+            public void AdvanceSchedule(long now)
             {
-                lock (_sync)
-                    return now >= _nextDueUtc;
-            }
-
-            public DateTimeOffset GetNextDueUtc()
-            {
-                lock (_sync)
-                    return _nextDueUtc;
-            }
-
-            public void AdvanceSchedule(DateTimeOffset now)
-            {
-                lock (_sync)
-                {
-                    var intervalTicks = Request.Interval.Ticks;
-                    if (intervalTicks <= 0)
-                    {
-                        _nextDueUtc = now.AddTicks(1);
-                        return;
-                    }
-
-                    if (_nextDueUtc > now)
-                        return;
-
-                    // Jump over all missed slots in one calculation.  A stalled
-                    // callback must not make the scheduler spend thousands of
-                    // iterations catching up one interval at a time.
-                    var elapsedTicks = now.Ticks - _nextDueUtc.Ticks;
-                    var intervals = elapsedTicks / intervalTicks + 1;
-                    try
-                    {
-                        _nextDueUtc = _nextDueUtc.AddTicks(checked(intervals * intervalTicks));
-                    }
-                    catch (OverflowException)
-                    {
-                        _nextDueUtc = now.Add(Request.Interval);
-                    }
-                }
+                var period = Math.Max(1, Request.Interval.Ticks);
+                // 首次采样确定相位；如有延迟，直接跳到下一个节拍。
+                var remaining = NextDueTicks < 0 ? period : period - (now - NextDueTicks) % period;
+                NextDueTicks = remaining > long.MaxValue - now ? long.MaxValue : now + remaining;
             }
 
             public bool ShouldReport(IReadOnlyList<DataValue> values)

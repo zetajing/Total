@@ -268,6 +268,34 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task RecorderCountsSplitRemainderAndLimitsConcurrentProducers()
+        {
+            var store = new FakeStore { BlockWrites = true };
+            using var recorder = new BufferedInduLinkDataRecorder(store,
+                new BufferedDataRecorderOptions { BatchSize = 2, QueueCapacity = 20, MaxQueuedRecords = 5 });
+            await recorder.StartAsync(CancellationToken.None);
+            var value = GoodValue("D0", 1);
+            bool Record(int size) => recorder.TryRecord(ProtocolKind.ModbusTcp, "device",
+                Enumerable.Repeat(value, size).ToArray());
+            try
+            {
+                Assert.IsFalse(Record(6));
+                Assert.IsTrue(Record(5));
+                await store.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.AreEqual(3, recorder.GetSnapshot().QueuedRecordCount);
+                var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() => Record(1))));
+                Assert.AreEqual(2, results.Count(accepted => accepted));
+                Assert.AreEqual(5, recorder.GetSnapshot().QueuedRecordCount);
+            }
+            finally { store.ReleaseWrites.TrySetResult(true); }
+            await recorder.StopAsync(CancellationToken.None);
+            var snapshot = recorder.GetSnapshot();
+            Assert.AreEqual(0, snapshot.QueuedRecordCount);
+            Assert.AreEqual(7, snapshot.WrittenRecordCount);
+            Assert.AreEqual(14, snapshot.DroppedRecordCount);
+        }
+
+        [Test]
         public async Task RecorderSplitsOversizedAndMergedBatchesInOrder()
         {
             var store = new FakeStore { BlockWrites = true };

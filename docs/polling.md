@@ -11,6 +11,8 @@
 
 ## 1. 准备项目
 
+从 1.2.0 起，轮询按单调时钟调度，系统时间回拨不会延长采集间隔。事件的 `Timestamp` 仍使用 UTC 时间，校时后可能早于前一条记录。测试时可通过 `new PollingScheduler(logger, timeProvider)` 注入时钟，等待和唤醒仍使用真实时间。
+
 在仓库根目录打开 PowerShell。选择一种项目，使用空目录。已有项目只需添加 S7 项目引用。项目引用会带入 Core 和 Abstractions。
 
 ```powershell

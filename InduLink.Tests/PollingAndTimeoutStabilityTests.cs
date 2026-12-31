@@ -17,6 +17,31 @@ namespace InduLink.Tests
     [TestFixture]
     public sealed class PollingAndTimeoutStabilityTests
     {
+        private sealed class RewindingWallClock : TimeProvider
+        {
+            private int _samples;
+            public override DateTimeOffset GetUtcNow() =>
+                DateTimeOffset.UnixEpoch.AddHours(-Interlocked.Increment(ref _samples));
+        }
+
+        [Test]
+        public async Task WallClockRollbackDoesNotDelayPollingOrMutateEarlierSamples()
+        {
+            using var client = new PollingClient("clock");
+            var reads = 0;
+            client.ReadValue = () => Interlocked.Increment(ref reads);
+            await using var scheduler = new PollingScheduler(null, new RewindingWallClock());
+            var received = new ConcurrentQueue<SubscriptionEvent>();
+            var request = new SubscriptionRequest("clock-sub", client.DeviceId,
+                new[] { new ReadRequest(client.DeviceId, "D1", DataType.Int16) }, TimeSpan.FromMilliseconds(30), false);
+            await scheduler.SubscribeAsync(client, request, (_, sample) => received.Enqueue(sample), CancellationToken.None);
+            await EventuallyAsync(() => received.Count >= 3, 3000);
+            var events = received.ToArray();
+            Assert.AreEqual(DateTimeOffset.UnixEpoch.AddHours(-3), events[2].Timestamp);
+            Assert.AreEqual(1, events[0].Values[0].Value);
+            Assert.AreEqual(3, events[2].Values[0].Value);
+        }
+
         [Test]
         public async Task MergeOnlyEquivalentPollingRequests()
         {

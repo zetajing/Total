@@ -40,6 +40,11 @@ namespace InduLink.Runtime.Polling
             private readonly SemaphoreSlim _wakeSignal = new SemaphoreSlim(0, 1);
             private readonly object _lifecycleSync = new object();
             private readonly Task _loopTask;
+            private readonly TimeProvider _clock;
+            private volatile SubscriptionRegistration[] _snapshot = Array.Empty<SubscriptionRegistration>();
+            // 仅由单个设备循环使用，不向客户端或回调暴露可复用集合。
+            private readonly HashSet<RequestKey> _uniqueRequests = new();
+            private readonly Dictionary<RequestKey, DataValue> _readResults = new();
             private int _state;
             private int _resourcesDisposed;
 
@@ -47,8 +52,10 @@ namespace InduLink.Runtime.Polling
                 IInduLinkClient client,
                 ProtocolCapabilities capabilities,
                 IInduLinkLogger logger,
-                Action<string, DeviceWorker> onStopped)
+                Action<string, DeviceWorker> onStopped,
+                TimeProvider clock)
             {
+                _clock = clock;
                 _client = client;
                 _deviceId = client.DeviceId;
                 _planner = client as IBatchOperationPlanner;
@@ -74,6 +81,7 @@ namespace InduLink.Runtime.Polling
                     if (!_registrations.TryAdd(registration.Request.SubscriptionKey, registration))
                         throw new InvalidOperationException("Subscription is already registered on this device worker.");
 
+                    _snapshot = _registrations.Values.ToArray();
                     SignalWakeNoLock();
                     return true;
                 }
@@ -97,6 +105,7 @@ namespace InduLink.Runtime.Polling
 
                     SubscriptionRegistration ignored;
                     _registrations.TryRemove(subscriptionId, out ignored);
+                    _snapshot = _registrations.Values.ToArray();
                     if (_registrations.IsEmpty)
                     {
                         _state = StateStopping;
@@ -112,29 +121,36 @@ namespace InduLink.Runtime.Polling
             private async Task LoopAsync()
             {
                 CurrentWorker.Value = this;
+                var start = _clock.GetTimestamp();
+                var due = new List<SubscriptionRegistration>();
                 try
                 {
                     while (!_cts.IsCancellationRequested)
                     {
-                        var snapshot = _registrations.Values.ToArray();
+                        var snapshot = _snapshot;
                         if (snapshot.Length == 0)
                         {
                             await WaitForWakeAsync(Timeout.InfiniteTimeSpan).ConfigureAwait(false);
                             continue;
                         }
 
-                        var now = DateTimeOffset.UtcNow;
-                        var due = snapshot.Where(item => item.IsDue(now)).ToArray();
-                        if (due.Length == 0)
+                        // 以单调时间计算间隔，系统校时只影响上报的 UTC 时间。
+                        var now = _clock.GetElapsedTime(start).Ticks;
+                        long next = long.MaxValue;
+                        due.Clear();
+                        foreach (var item in snapshot)
                         {
-                            var nextDue = snapshot.Min(item => item.GetNextDueUtc());
-                            var delay = nextDue - now;
-                            if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+                            if (item.NextDueTicks <= now) due.Add(item);
+                            else next = Math.Min(next, item.NextDueTicks);
+                        }
+                        if (due.Count == 0)
+                        {
+                            var delay = TimeSpan.FromTicks(Math.Min(next - now, TimeSpan.TicksPerDay));
                             await WaitForWakeAsync(delay).ConfigureAwait(false);
                             continue;
                         }
 
-                        await PollDueSubscriptionsAsync(due, now).ConfigureAwait(false);
+                        await PollDueSubscriptionsAsync(due, _clock.GetUtcNow()).ConfigureAwait(false);
                         foreach (var registration in due)
                             registration.AdvanceSchedule(now);
                     }
@@ -172,16 +188,16 @@ namespace InduLink.Runtime.Polling
             }
 
             private async Task PollDueSubscriptionsAsync(
-                IReadOnlyCollection<SubscriptionRegistration> due,
+                List<SubscriptionRegistration> due,
                 DateTimeOffset now)
             {
                 var mergedRequests = new List<ReadRequest>();
-                var unique_requests = new HashSet<RequestKey>();
+                _uniqueRequests.Clear();
                 foreach (var registration in due)
                 {
                     foreach (var request in registration.Request.Items)
                     {
-                        if (unique_requests.Add(new RequestKey(request)))
+                        if (_uniqueRequests.Add(new RequestKey(request)))
                             mergedRequests.Add(request);
                     }
                 }
@@ -198,6 +214,8 @@ namespace InduLink.Runtime.Polling
                     _cts.Token.ThrowIfCancellationRequested();
                     DispatchResult(registration, valuesByKey, now);
                 }
+                // 长周期订阅在下次采集前不持有上一批原始数据。
+                valuesByKey.Clear();
             }
 
             private void DispatchResult(
@@ -239,7 +257,7 @@ namespace InduLink.Runtime.Polling
             private async Task<Dictionary<RequestKey, DataValue>> ExecutePollingReadsAsync(
                 IReadOnlyList<ReadRequest> mergedRequests)
             {
-                var valuesByKey = new Dictionary<RequestKey, DataValue>();
+                var valuesByKey = _readResults;
                 var batches = CreatePollingReadBatches(mergedRequests);
 
                 for (var i = 0; i < batches.Count; i++)
@@ -346,7 +364,7 @@ namespace InduLink.Runtime.Polling
 
                 if (mergedRequests.Count <= maxItems)
                 {
-                    batches.Add(mergedRequests.ToList());
+                    batches.Add(mergedRequests);
                     return batches;
                 }
 
