@@ -116,6 +116,14 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public void GenericProfile_AcceptsDeclaredKeyAndCommonAliases()
+        {
+            Assert.AreSame(ModbusDeviceProfiles.Generic, ModbusDeviceProfiles.GetRequired("generic-modbus"));
+            Assert.AreSame(ModbusDeviceProfiles.Generic, ModbusDeviceProfiles.GetRequired("generic"));
+            Assert.AreSame(ModbusDeviceProfiles.Generic, ModbusDeviceProfiles.GetRequired("modbus"));
+        }
+
+        [Test]
         public void JsonProfile_RejectsInvalidCoreDefinitions()
         {
             var missingKey = CreateProfileDefinition("valid-key");
