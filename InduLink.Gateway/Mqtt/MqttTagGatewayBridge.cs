@@ -45,8 +45,7 @@ namespace InduLink.Protocols.Mqtt
         private readonly MqttTagGatewayOptions _options;
         private readonly IInduLinkLogger _logger;
         private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
-        private readonly ConcurrentDictionary<string, string> _valueSignatures =
-            new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private long _nextValueSequence;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _valuePublishGates =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
         private readonly JsonSerializerSettings _jsonSettings;
@@ -107,7 +106,7 @@ namespace InduLink.Protocols.Mqtt
                 {
                     // 状态来自宿主缓存，先发布，避免离线设备拖延其他设备的在线通知。
                     await PublishDeviceStatesAsync(startupCancellation.Token).ConfigureAwait(false);
-                    await PublishSnapshotAsync(startupCancellation.Token).ConfigureAwait(false);
+                    await PublishSnapshotAsync(run, startupCancellation.Token).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -139,7 +138,6 @@ namespace InduLink.Protocols.Mqtt
                 _gateway.DeviceStateChanged -= GatewayOnDeviceStateChanged;
                 run = _run;
                 heartbeat = _heartbeatTask;
-                _valueSignatures.Clear();
                 _run = null;
                 _heartbeatTask = null;
                 if (run != null) run.StopAccepting();
@@ -188,7 +186,7 @@ namespace InduLink.Protocols.Mqtt
                    topicFilter.StartsWith(responsePrefix, StringComparison.Ordinal);
         }
 
-        private async Task PublishSnapshotAsync(CancellationToken cancellationToken)
+        private async Task PublishSnapshotAsync(WorkRun run, CancellationToken cancellationToken)
         {
             // 各设备独立完成读取和发布，慢设备不阻挡其他设备的首批数据。
             int limit = _gateway.Options.MaxConcurrentReads;
@@ -207,27 +205,33 @@ namespace InduLink.Protocols.Mqtt
                         .Select(tag => new TagGatewayReadItem(device.Name, tag.Name)).ToList();
                     var values = await _gateway.ReadAsync(batch, token).ConfigureAwait(false);
                     foreach (var value in values)
-                        await PublishInitialValueAsync(value, token).ConfigureAwait(false);
+                        await PublishIfCurrentAsync(run, value, 0, token).ConfigureAwait(false);
                 }
             }).ConfigureAwait(false);
         }
 
-        private async Task PublishInitialValueAsync(TagGatewayValue value, CancellationToken token)
+        private async Task PublishIfCurrentAsync(WorkRun run, TagGatewayValue value, long sequence, CancellationToken token)
         {
             if (value == null || string.IsNullOrWhiteSpace(value.DeviceName) ||
                 string.IsNullOrWhiteSpace(value.TagName)) return;
 
-            // 点位变化可能早于慢快照返回，已发布的实时值不再被快照覆盖。
             var key = value.DeviceName + "\u001f" + value.TagName;
             var gate = _valuePublishGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
             await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (_valueSignatures.ContainsKey(key)) return;
-                await PublishValueAsync(value, true, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                RememberPublishedValue(value);
+                // 快照序号为 0。并发批次可能后到先发，旧值不能覆盖新值。
+                var published = run.PublishedValues.TryGetValue(key, out var previous);
+                if (published && (sequence == 0 || sequence < previous.Sequence)) return;
+
+                var signature = JsonConvert.SerializeObject(
+                    new { value.DataType, value.Value, value.Quality, value.ErrorMessage }, _jsonSettings);
+                if (!published || !string.Equals(previous.Signature, signature, StringComparison.Ordinal))
+                    await PublishValueAsync(value, sequence == 0, token).ConfigureAwait(false);
+
+                // 同值也推进序号，发布失败则保留上次成功状态，允许下次重发。
+                run.PublishedValues[key] = (sequence, signature);
             }
             finally
             {
@@ -273,6 +277,7 @@ namespace InduLink.Protocols.Mqtt
         private async Task HandleCommandAsync(string encodedClientId, string operation, byte[] payload, CancellationToken cancellationToken)
         {
             string correlationId = null;
+            object response;
             try
             {
                 var command = JsonConvert.DeserializeObject<MqttGatewayCommand>(Encoding.UTF8.GetString(payload ?? new byte[0]), _jsonSettings);
@@ -286,76 +291,67 @@ namespace InduLink.Protocols.Mqtt
                 {
                     var values = await _gateway.ReadAsync(command.Items.Select(item =>
                         new TagGatewayReadItem(item.Device, item.Tag)).ToList(), cancellationToken).ConfigureAwait(false);
-                    await PublishResponseAsync(encodedClientId, correlationId, new
+                    response = new
                     {
                         type = "readResult",
                         correlationId,
                         items = values,
                         timestampUtc = DateTimeOffset.UtcNow,
-                    }, cancellationToken).ConfigureAwait(false);
+                    };
                 }
                 else
                 {
                     var results = await _gateway.WriteAsync(command.Items.Select(item =>
                         new TagGatewayWriteItem(item.Device, item.Tag, item.Value)).ToList(), cancellationToken).ConfigureAwait(false);
-                    await PublishResponseAsync(encodedClientId, correlationId, new
+                    response = new
                     {
                         type = "writeResult",
                         correlationId,
                         items = results,
                         timestampUtc = DateTimeOffset.UtcNow,
-                    }, cancellationToken).ConfigureAwait(false);
+                    };
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                return;
             }
             catch (Exception ex)
             {
                 correlationId = string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("N") : correlationId;
                 _logger.Error("MQTT Tag gateway command failed.", ex);
-                await PublishResponseAsync(encodedClientId, correlationId, new
+                response = new
                 {
                     type = "error",
                     correlationId,
                     error = new { code = "command_failed", message = ex.Message },
                     timestampUtc = DateTimeOffset.UtcNow,
-                }, cancellationToken).ConfigureAwait(false);
+                };
+            }
+
+            // 设备执行结果已经确定。响应投递失败只能重发原结果，不能再次写设备。
+            try
+            {
+                await PublishResponseAsync(encodedClientId, correlationId, response, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.Error("MQTT Tag gateway response failed. Retrying the original response once.", ex);
+                await PublishResponseAsync(encodedClientId, correlationId, response, cancellationToken).ConfigureAwait(false);
             }
         }
 
         private void GatewayOnValuesChanged(object sender, TagGatewayValuesChangedEventArgs args)
         {
-            if (!QueueWork(WorkKind.Value, async token =>
+            var run = _run;
+            if (!IsRunning || run == null) return;
+            var sequence = Interlocked.Increment(ref _nextValueSequence);
+            if (!run.TryQueue(WorkKind.Value, async token =>
             {
                 foreach (var value in args.Values)
-                {
-                    if (value == null || string.IsNullOrWhiteSpace(value.TagName)) continue;
-                    var key = value.DeviceName + "\u001f" + value.TagName;
-                    var publishGate = _valuePublishGates.GetOrAdd(key, ignored => new SemaphoreSlim(1, 1));
-                    await publishGate.WaitAsync(token).ConfigureAwait(false);
-                    try
-                    {
-                        var signature = JsonConvert.SerializeObject(new { value.DataType, value.Value, value.Quality, value.ErrorMessage }, _jsonSettings);
-                        string previous;
-                        if (_valueSignatures.TryGetValue(key, out previous) && string.Equals(previous, signature, StringComparison.Ordinal)) continue;
-                        _valueSignatures[key] = signature;
-                        try
-                        {
-                            await PublishValueAsync(value, false, token).ConfigureAwait(false);
-                        }
-                        catch
-                        {
-                            RestoreValueSignature(key, signature, previous);
-                            throw;
-                        }
-                    }
-                    finally
-                    {
-                        publishGate.Release();
-                    }
-                }
-            })) _logger.Warn("MQTT Tag gateway value change was dropped because the work queue is full.");
+                    await PublishIfCurrentAsync(run, value, sequence, token).ConfigureAwait(false);
+            }, _options.MaxPendingWorkItems, _logger))
+                _logger.Warn("MQTT Tag gateway value change was dropped because the work queue is full.");
         }
 
         private void GatewayOnDeviceStateChanged(object sender, TagGatewayDeviceStateChangedEventArgs args)
@@ -379,39 +375,23 @@ namespace InduLink.Protocols.Mqtt
                 cancellationToken);
         }
 
-        private void RememberPublishedValue(TagGatewayValue value)
-        {
-            if (value == null || string.IsNullOrWhiteSpace(value.DeviceName) || string.IsNullOrWhiteSpace(value.TagName)) return;
-            var key = value.DeviceName + "\u001f" + value.TagName;
-            var signature = JsonConvert.SerializeObject(new { value.DataType, value.Value, value.Quality, value.ErrorMessage }, _jsonSettings);
-            _valueSignatures.TryAdd(key, signature);
-        }
-
-        private void RestoreValueSignature(string key, string attemptedSignature, string previousSignature)
-        {
-            if (previousSignature == null)
-            {
-                ((ICollection<KeyValuePair<string, string>>)_valueSignatures).Remove(
-                    new KeyValuePair<string, string>(key, attemptedSignature));
-            }
-            else
-            {
-                _valueSignatures.TryUpdate(key, previousSignature, attemptedSignature);
-            }
-        }
-
         private async Task HeartbeatLoopAsync(CancellationToken cancellationToken)
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                try { await Task.Delay(_options.HeartbeatInterval, cancellationToken).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
-                await PublishJsonAsync(
-                    Root + "/gateway/heartbeat",
-                    new { type = "heartbeat", timestampUtc = DateTimeOffset.UtcNow },
-                    0,
-                    false,
-                    cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await Task.Delay(_options.HeartbeatInterval, cancellationToken).ConfigureAwait(false);
+                    await PublishJsonAsync(
+                        Root + "/gateway/heartbeat",
+                        new { type = "heartbeat", timestampUtc = DateTimeOffset.UtcNow },
+                        0, false, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
+                catch (Exception ex)
+                {
+                    _logger.Error("MQTT Tag gateway heartbeat failed. Retrying at the next interval.", ex);
+                }
             }
         }
 
@@ -575,6 +555,9 @@ namespace InduLink.Protocols.Mqtt
             private int _nextWorkId;
             private bool _accepting = true;
             private int _disposed;
+
+            public ConcurrentDictionary<string, (long Sequence, string Signature)> PublishedValues { get; } =
+                new(StringComparer.OrdinalIgnoreCase);
 
             public WorkRun(int maxConcurrency)
             {

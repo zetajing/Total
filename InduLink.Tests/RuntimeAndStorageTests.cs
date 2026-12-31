@@ -268,6 +268,29 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task RecorderSplitsOversizedAndMergedBatchesInOrder()
+        {
+            var store = new FakeStore { BlockWrites = true };
+            using var recorder = new BufferedInduLinkDataRecorder(store,
+                new BufferedDataRecorderOptions { BatchSize = 100 });
+            await recorder.StartAsync(CancellationToken.None);
+            var values = Enumerable.Range(0, 450).Select(i => GoodValue("D" + i, i)).ToArray();
+            try
+            {
+                Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, "device", values[..100]));
+                await store.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, "device", values[100..160]));
+                Assert.IsTrue(recorder.TryRecord(ProtocolKind.ModbusTcp, "device", values[160..]));
+            }
+            finally { store.ReleaseWrites.TrySetResult(true); }
+
+            await recorder.StopAsync(CancellationToken.None);
+            CollectionAssert.AreEqual(new[] { 100, 100, 100, 100, 50 }, store.Batches.Select(b => b.Count));
+            CollectionAssert.AreEqual(values.Select(v => v.Address), store.Batches.SelectMany(b => b).Select(r => r.Address));
+            Assert.AreEqual(values.Length, recorder.GetSnapshot().WrittenRecordCount);
+        }
+
+        [Test]
         public async Task CheckRecorderContinuesAfterDriverCancellation()
         {
             const string DEVICE = "device";
@@ -295,6 +318,7 @@ namespace InduLink.Tests
         {
             public int FailuresRemaining { get; set; }
             public int WriteCalls { get; private set; }
+            public List<IReadOnlyCollection<InduLinkDataRecord>> Batches { get; } = new();
             public bool BlockWrites { get; set; }
             public TaskCompletionSource<bool> WriteStarted { get; } =
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -304,6 +328,7 @@ namespace InduLink.Tests
             public async Task WriteAsync(IReadOnlyCollection<InduLinkDataRecord> records, CancellationToken token)
             {
                 WriteCalls++;
+                Batches.Add(records);
                 if (FailuresRemaining-- > 0) throw new IOException("temporary failure");
                 var is_blocked = BlockWrites;
                 WriteStarted.TrySetResult(true);

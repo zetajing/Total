@@ -108,6 +108,75 @@ namespace InduLink.Tests
         }
 
         [Test]
+        public async Task DelayedBatchCannotOverwriteNewerRetainedValue()
+        {
+            var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var broker = new FakeBroker
+            {
+                BeforePublish = (topic, token) =>
+                {
+                    if (!topic.EndsWith("/tags/Slow")) return Task.CompletedTask;
+                    blocked.TrySetResult();
+                    return release.Task.WaitAsync(token);
+                }
+            };
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway);
+            await bridge.StartAsync(CancellationToken.None);
+            gateway.RaiseBatch(("Slow", 1), ("Value", 8), ("Done", 1));
+            try
+            {
+                await blocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                gateway.RaiseValue(9);
+                await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/tags/Value") && p.Value == 9));
+            }
+            finally { release.TrySetResult(); }
+
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/tags/Done")));
+            CollectionAssert.AreEquivalent(new[] { 7, 9 }, broker.Publications
+                .Where(p => p.Retain && p.Topic.EndsWith("/tags/Value")).Select(p => p.Value));
+        }
+
+        [Test]
+        public async Task FailedWriteResponseRetriesOnlyTheOriginalResult()
+        {
+            var broker = new FakeBroker();
+            var gateway = new FakeTagGateway();
+            using var bridge = new MqttTagGatewayBridge(broker, gateway);
+            await bridge.StartAsync(CancellationToken.None);
+            broker.FailNextPublication();
+            broker.RaiseMessage("client", "industrial/v1/requests/client/write",
+                @"{""correlationId"":""w1"",""items"":[{""device"":""plc"",""tag"":""Value"",""value"":8}]}");
+            const string topic = "industrial/v1/responses/client/w1";
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic == topic));
+            var result = JObject.Parse(Encoding.UTF8.GetString(broker.Publications.Single(p => p.Topic == topic).Payload));
+            Assert.AreEqual(1, broker.FailedPublicationCount);
+            Assert.AreEqual(1, gateway.WriteCallCount);
+            Assert.AreEqual("writeResult", (string)result["type"]);
+            Assert.IsTrue((bool)result["items"][0]["succeeded"]);
+        }
+
+        [Test]
+        public async Task HeartbeatResumesAfterTransientPublishFailure()
+        {
+            var broker = new FakeBroker();
+            var attempts = 0;
+            broker.BeforePublish = (topic, _) =>
+            {
+                if (topic.EndsWith("/gateway/heartbeat") && Interlocked.Increment(ref attempts) == 1)
+                    throw new InvalidOperationException("Simulated heartbeat failure.");
+                return Task.CompletedTask;
+            };
+            using var bridge = new MqttTagGatewayBridge(broker, new FakeTagGateway(),
+                new MqttTagGatewayOptions { HeartbeatInterval = TimeSpan.FromMilliseconds(50) });
+            await bridge.StartAsync(CancellationToken.None);
+            await WaitUntilAsync(() => broker.Publications.Any(p => p.Topic.EndsWith("/gateway/heartbeat")));
+            Assert.GreaterOrEqual(Volatile.Read(ref attempts), 2);
+            Assert.IsTrue(bridge.IsRunning);
+        }
+
+        [Test]
         public async Task CommandTopicClientMustMatchConnectedClientEvenWithoutBrokerAcl()
         {
             var broker = new FakeBroker();
@@ -303,15 +372,16 @@ namespace InduLink.Tests
             public event EventHandler<MqttBrokerMessageReceivedEventArgs> MessageReceived;
             public Task StartAsync(CancellationToken cancellationToken) { IsRunning = true; Started?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }
             public Task StopAsync(CancellationToken cancellationToken) { IsRunning = false; Stopped?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; }
-            public Task PublishAsync(string topic, byte[] payload, int qualityOfService, bool retain, CancellationToken cancellationToken)
+            public Func<string, CancellationToken, Task> BeforePublish { get; set; }
+            public async Task PublishAsync(string topic, byte[] payload, int qualityOfService, bool retain, CancellationToken cancellationToken)
             {
+                if (BeforePublish != null) await BeforePublish(topic, cancellationToken);
                 if (Interlocked.Exchange(ref _failNextPublication, 0) != 0)
                 {
                     Interlocked.Increment(ref _failedPublicationCount);
-                    return Task.FromException(new InvalidOperationException("Simulated MQTT publish failure."));
+                    throw new InvalidOperationException("Simulated MQTT publish failure.");
                 }
                 Publications.Add(new Publication(topic, payload, retain));
-                return Task.CompletedTask;
             }
 
             public void FailNextPublication()
@@ -351,11 +421,14 @@ namespace InduLink.Tests
             public string Topic { get; }
             public byte[] Payload { get; }
             public bool Retain { get; }
+            public int Value => (int)JObject.Parse(Encoding.UTF8.GetString(Payload))["item"]["value"];
         }
 
         private sealed class FakeTagGateway : IInduLinkTagGateway
         {
             private int _readCallCount;
+            private int _writeCallCount;
+            public int WriteCallCount => Volatile.Read(ref _writeCallCount);
             public InduLinkTagGatewayOptions Options { get; } = new InduLinkTagGatewayOptions();
             public IReadOnlyList<TagGatewayDevice> Devices { get; init; } = new[]
             {
@@ -379,8 +452,9 @@ namespace InduLink.Tests
             }
             public Task<IReadOnlyList<TagGatewayWriteResult>> WriteAsync(IReadOnlyCollection<TagGatewayWriteItem> items, CancellationToken cancellationToken = default)
             {
+                Interlocked.Increment(ref _writeCallCount);
                 return Task.FromResult((IReadOnlyList<TagGatewayWriteResult>)items.Select(item =>
-                    TagGatewayWriteResult.Failure(item.DeviceName, item.TagName, "disabled")).ToList());
+                    TagGatewayWriteResult.Success(item.DeviceName, item.TagName)).ToList());
             }
             public Task<TagGatewayValue> ReadAddressAsync(TagGatewayRawReadItem item, CancellationToken cancellationToken = default)
             {
@@ -390,9 +464,14 @@ namespace InduLink.Tests
             {
                 ValuesChanged?.Invoke(this, new TagGatewayValuesChangedEventArgs(new[] { Value(value) }, DateTimeOffset.UtcNow));
             }
-            private static TagGatewayValue Value(short value, string device = "plc")
+            public void RaiseBatch(params (string Tag, short Number)[] items)
             {
-                return new TagGatewayValue(device, "Value", DataType.Int16, value, QualityStatus.Good, DateTimeOffset.UtcNow, null, null);
+                var values = items.Select(item => Value(item.Number, "plc", item.Tag)).ToArray();
+                ValuesChanged?.Invoke(this, new TagGatewayValuesChangedEventArgs(values, DateTimeOffset.UtcNow));
+            }
+            private static TagGatewayValue Value(short value, string device = "plc", string tag = "Value")
+            {
+                return new TagGatewayValue(device, tag, DataType.Int16, value, QualityStatus.Good, DateTimeOffset.UtcNow, null, null);
             }
 #pragma warning disable CS0067
             private void KeepCompilerHappy()

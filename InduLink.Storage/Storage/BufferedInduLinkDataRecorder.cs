@@ -13,7 +13,7 @@ namespace InduLink.Storage
     public sealed class BufferedDataRecorderOptions
     {
         /// <summary>
-        /// 单次数据库事务期望写入的最大记录数。
+        /// 单次调用存储写入的最大记录数。超过上限的采集批次会按原顺序拆分。
         /// 数值过小会增加事务次数，数值过大会让单次事务持续更久。
         /// </summary>
         public int BatchSize { get; set; } = 100;
@@ -56,10 +56,11 @@ namespace InduLink.Storage
     {
         private readonly IInduLinkDataStore _store;
         private readonly BufferedDataRecorderOptions _options;
+        private readonly int _batchSize;
         private readonly IInduLinkLogger _logger;
         // BlockingCollection 同时提供线程安全队列、容量限制和“完成添加”通知，
         // 很适合 .NET 8 下实现简单可靠的生产者/消费者模型。
-        private readonly BlockingCollection<IReadOnlyCollection<InduLinkDataRecord>> _queue;
+        private readonly BlockingCollection<InduLinkDataRecord[]> _queue;
 
         // 该取消源只属于后台工作任务。正常停止使用 CompleteAdding 排空队列，
         // Dispose 才会取消仍在等待的任务。
@@ -94,11 +95,12 @@ namespace InduLink.Storage
 
             // 配置错误属于编程错误，应在启动前立即报告，而不是让后台线程静默失败。
             if (_options.BatchSize <= 0) throw new ArgumentOutOfRangeException(nameof(options), "BatchSize 必须大于 0。");
+            _batchSize = _options.BatchSize;
             if (_options.QueueCapacity <= 0) throw new ArgumentOutOfRangeException(nameof(options), "QueueCapacity 必须大于 0。");
 
             if (_options.DisposeTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "DisposeTimeout 必须大于 0。");
             _logger = logger ?? NullInduLinkLogger.Instance;
-            _queue = new BlockingCollection<IReadOnlyCollection<InduLinkDataRecord>>(_options.QueueCapacity);
+            _queue = new BlockingCollection<InduLinkDataRecord[]>(_options.QueueCapacity);
         }
 
         /// <summary>
@@ -272,9 +274,8 @@ namespace InduLink.Storage
 
         private void DropQueuedRecords()
         {
-            IReadOnlyCollection<InduLinkDataRecord> records;
-            while (_queue.TryTake(out records))
-                Interlocked.Add(ref _droppedRecordCount, records.Count);
+            while (_queue.TryTake(out var records))
+                Interlocked.Add(ref _droppedRecordCount, records.Length);
         }
 
         private void DisposeResources()
@@ -299,14 +300,15 @@ namespace InduLink.Storage
         private async Task ProcessQueueAsync(CancellationToken cancellationToken)
         {
             // 复用 List 缓冲区，避免每一轮消费者循环都创建新的可增长集合。
-            var batch = new List<InduLinkDataRecord>(_options.BatchSize);
-            while (!_queue.IsCompleted)
+            var batch = new List<InduLinkDataRecord>(_batchSize);
+            InduLinkDataRecord[] current = null;
+            var offset = 0;
+            while (current != null || !_queue.IsCompleted)
             {
-                IReadOnlyCollection<InduLinkDataRecord> first;
                 try
                 {
                     // 没有数据时 Take 会等待，不会让后台线程空转并持续占用 CPU。
-                    first = _queue.Take(cancellationToken);
+                    current ??= _queue.Take(cancellationToken);
                 }
                 catch (InvalidOperationException)
                 {
@@ -315,16 +317,32 @@ namespace InduLink.Storage
                 }
 
                 batch.Clear();
-                batch.AddRange(first);
-                IReadOnlyCollection<InduLinkDataRecord> next;
-
-                // 将队列中已经到达的小批次尽量合并，减少数据库事务和网络往返次数。
-                while (batch.Count < _options.BatchSize && _queue.TryTake(out next))
+                // 合并小批次时同样遵守上限，当前采集批次的剩余部分优先于下一批。
+                do
                 {
-                    batch.AddRange(next);
+                    var count = Math.Min(_batchSize - batch.Count, current.Length - offset);
+                    batch.AddRange(current.AsSpan(offset, count));
+                    offset += count;
+                    if (offset < current.Length) break;
+                    current = null;
+                    offset = 0;
                 }
+                while (batch.Count < _batchSize && _queue.TryTake(out current));
 
-                await WriteBatchAsync(batch.ToArray(), cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        Interlocked.Add(ref _droppedRecordCount, batch.Count);
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+                    await WriteBatchAsync(batch.ToArray(), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    if (current != null) Interlocked.Add(ref _droppedRecordCount, current.Length - offset);
+                    throw;
+                }
             }
         }
 
@@ -337,6 +355,7 @@ namespace InduLink.Storage
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
+                Interlocked.Add(ref _unconfirmed_record_count, records.Count);
                 throw;
             }
             catch (Exception ex)
